@@ -744,7 +744,10 @@ func frozenSourceColumns(mapping *models.SyncTaskTable, liveColumns []string) ([
 			continue
 		}
 		if !liveSet[column] {
-			return nil, fmt.Errorf("源表缺少任务已保存字段 %s，请重新保存并预检查任务", column)
+			// 源表字段被删除不应该打断整条同步链路：该字段已没有数据可同步，
+			// 跳过即可。下次人工预检查时白名单会正式移除它。
+			log.Printf("任务表 %s 的已保存字段 %s 在源表已删除，本次同步跳过该字段", mapping.SourceTable, column)
+			continue
 		}
 		columns = append(columns, column)
 	}

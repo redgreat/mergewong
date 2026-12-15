@@ -51,7 +51,7 @@ func TestClassifyScheduledRun(t *testing.T) {
 
 func TestMatchSyncColumnPairs(t *testing.T) {
 	mapping := &models.SyncTaskTable{
-		FieldMapping: models.FieldMapping{"SourceName": "TargetName"},
+		FieldMapping:  models.FieldMapping{"SourceName": "TargetName"},
 		IgnoredFields: models.StringList{"IgnoredField"},
 	}
 
@@ -99,13 +99,18 @@ func TestSyncSourceColumnsUsesFrozenWhitelist(t *testing.T) {
 	}
 }
 
-func TestFrozenSourceColumnsRejectsRemovedSavedField(t *testing.T) {
+func TestFrozenSourceColumnsSkipsRemovedSavedField(t *testing.T) {
+	// 源表删除字段不应打断整条同步链路：跳过该字段即可，
+	// 等下次人工预检查时白名单才正式移除它。
 	mapping := &models.SyncTaskTable{
-		SourceColumns: models.StringList{"Id", "RemovedField"},
+		SourceColumns: models.StringList{"Id", "RemovedField", "Name"},
 	}
-	_, err := frozenSourceColumns(mapping, []string{"Id", "NewField"})
-	if err == nil {
-		t.Fatal("frozenSourceColumns should reject a removed saved field")
+	got, err := frozenSourceColumns(mapping, []string{"Id", "Name", "NewField"})
+	if err != nil {
+		t.Fatalf("frozenSourceColumns returned error: %v", err)
+	}
+	if len(got) != 2 || got[0] != "Id" || got[1] != "Name" {
+		t.Fatalf("frozenSourceColumns = %#v, want [Id Name]", got)
 	}
 }
 

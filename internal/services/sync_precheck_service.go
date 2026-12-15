@@ -153,9 +153,11 @@ func (s *SyncService) PrecheckTask(taskID uint) (*PrecheckResult, error) {
 			add("error", object, "读取源表结构失败: "+err.Error())
 			continue
 		}
-		// 只有整次预检查通过后才落库。日常同步始终使用这份白名单，
+		// 上一次预检查冻结的字段白名单。本轮以其为基线区分"新增字段"与"同步中字段"，
+		// 只有整次预检查通过后才落库新的白名单。日常同步始终使用落库的白名单，
 		// 源表后续新增字段不会自动进入现有任务。
-		mapping.SourceColumns = mysqlColumnFieldNames(sourceColumns)
+		previousFrozen := append(models.StringList{}, mapping.SourceColumns...)
+		liveColumnNames := mysqlColumnFieldNames(sourceColumns)
 		permissionRows, permissionErr := sourceDB.Raw("SELECT * FROM `" + mapping.SourceTable + "` LIMIT 0").Rows()
 		if permissionErr != nil {
 			add("error", object, "源账号缺少读取权限: "+permissionErr.Error())
@@ -206,14 +208,30 @@ func (s *SyncService) PrecheckTask(taskID uint) (*PrecheckResult, error) {
 			if triggerErr == nil && len(triggers) > 0 {
 				add("warning", object, "目标表存在触发器: "+strings.Join(triggers, "、")+"；若触发器内部 INSERT 未指定列清单，可能导致 Column count doesn't match value count")
 			}
+			targetColumnSet := map[string]bool{}
+			for _, targetColumn := range targetColumns {
+				targetColumnSet[targetColumn.Field] = true
+			}
+			plan := planColumnSync(liveColumnNames, targetColumnSet, previousFrozen, mapping)
+			missingSet := map[string]bool{}
+			for _, column := range plan.NewMissingTarget {
+				missingSet[column] = true
+				add("warning", object, "源表新增字段 "+column+" 目标表缺失，本轮不同步该字段；如需同步请先给目标表加列再重新预检查")
+			}
+			for _, column := range plan.FrozenMissingTarget {
+				missingSet[column] = true
+				add("error", object, "目标表缺少字段: "+mappedColumn(mapping.FieldMapping, column)+"（该字段在现有同步范围内，链路已断裂，请给目标表补列或将该字段加入忽略列表）")
+			}
+			for _, column := range plan.DroppedSource {
+				add("warning", object, "源表已删除字段 "+column+"，本次预检查通过后将从同步范围移除")
+			}
 			for _, column := range sourceColumns {
-				if ignoredField(mapping, column.Field) {
+				if ignoredField(mapping, column.Field) || missingSet[column.Field] {
 					continue
 				}
 				targetName := mappedColumn(mapping.FieldMapping, column.Field)
 				targetColumn, ok := findColumn(targetColumns, targetName)
 				if !ok {
-					add("error", object, "目标表缺少字段: "+targetName)
 					continue
 				}
 				if mysqlBaseType(column.Type) != mysqlBaseType(targetColumn.Type) {
@@ -226,9 +244,22 @@ func (s *SyncService) PrecheckTask(taskID uint) (*PrecheckResult, error) {
 					}
 				}
 			}
-			add("success", object, "源表、目标表和主键检查通过")
+			mapping.SourceColumns = plan.Whitelist
+			syncable := 0
+			for _, column := range plan.Whitelist {
+				if !ignoredField(mapping, column) && !missingSet[column] {
+					syncable++
+				}
+			}
+			if syncable == 0 {
+				add("error", object, "目标表与源表没有任何可同步字段，请检查是否配错目标表")
+			} else {
+				add("success", object, "源表、目标表和主键检查通过")
+			}
 		} else {
 			needsCreate = true
+			// 目标表将按源表结构创建，全部现有字段都可同步
+			mapping.SourceColumns = liveColumnNames
 			if len(mapping.FieldMapping) > 0 {
 				add("error", object, "目标表不存在时不能使用字段改名，请先创建目标表")
 			} else {
@@ -253,17 +284,84 @@ func (s *SyncService) PrecheckTask(taskID uint) (*PrecheckResult, error) {
 					return err
 				}
 			}
-			// 预检查通过只更新验证状态和启用状态，不覆盖 runtime_status
-			// 保持原有的 paused/stopped/failed/completed 状态，由用户手动决定是否启动
-			return tx.Model(&models.SyncTask{}).Where("id = ?", task.ID).Updates(map[string]interface{}{"validation_status": "passed", "status": 1}).Error
+			// 预检查通过只更新验证状态，不覆盖 runtime_status 也不修改启用状态。
+			// status 是用户语义上的启用开关：预检查通过不应该悄悄拉起被用户禁用的任务，
+			// 保持原有的 paused/stopped/failed/completed 状态，由用户手动决定是否启动。
+			// 新建任务（status=0 且从未验证通过）仍需通过预检查后手动启用。
+			updates := map[string]interface{}{"validation_status": "passed"}
+			if task.Status == 0 && (task.ValidationStatus == "pending" || task.ValidationStatus == "failed") {
+				// 新任务首次验证通过，或此前因验证失败被禁用的任务修复后，自动恢复启用；
+				// validation=passed 后被用户手动禁用的任务不受影响。
+				updates["status"] = 1
+			}
+			return tx.Model(&models.SyncTask{}).Where("id = ?", task.ID).Updates(updates).Error
 		})
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		_ = s.systemDB.Model(&models.SyncTask{}).Where("id = ?", task.ID).Updates(map[string]interface{}{"validation_status": "failed", "status": 0}).Error
+		// 预检查失败只记录验证结果，不再自动禁用任务：
+		// 已冻结字段白名单的任务仍可按既有同步范围继续运行，
+		// schema 演进（源表加列）不应该打断生产同步链路。
+		_ = s.systemDB.Model(&models.SyncTask{}).Where("id = ?", task.ID).Updates(map[string]interface{}{"validation_status": "failed"}).Error
 	}
 	return result, nil
+}
+
+// columnSyncPlan 是预检查对单张表字段同步范围的规划结果。
+// 核心原则：源表 schema 演进（加列/删列/改类型）不能打断已有同步链路。
+type columnSyncPlan struct {
+	// Whitelist 是本次预检查通过后应冻结的源表字段白名单。
+	// = 源表现有字段 - 目标表缺失的新增字段。删除的源字段自然消失。
+	Whitelist models.StringList
+	// NewMissingTarget 是源表新增（不在旧白名单）且目标表缺失的字段。
+	// 这些字段本轮不进白名单，只警告；给目标表加列后重新预检查才会纳入。
+	NewMissingTarget []string
+	// FrozenMissingTarget 是旧白名单中正在同步、但目标表缺失的字段。
+	// 这是真正的链路断裂，必须报错。
+	FrozenMissingTarget []string
+	// DroppedSource 是旧白名单中、源表已删除的字段。仅提示。
+	DroppedSource []string
+}
+
+// planColumnSync 计算单表冻结白名单与字段级问题分类，是纯函数便于测试。
+// liveColumns 为源表现有字段（有序），targetColumns 为目标表现有字段名集合，
+// previousFrozen 为上一次预检查冻结的白名单（可为空）。
+func planColumnSync(liveColumns []string, targetColumns map[string]bool, previousFrozen models.StringList, mapping *models.SyncTaskTable) columnSyncPlan {
+	plan := columnSyncPlan{Whitelist: models.StringList{}}
+	frozen := map[string]bool{}
+	for _, column := range previousFrozen {
+		frozen[column] = true
+	}
+	live := map[string]bool{}
+	for _, column := range liveColumns {
+		live[column] = true
+	}
+	for _, column := range previousFrozen {
+		if !live[column] && !ignoredField(mapping, column) {
+			plan.DroppedSource = append(plan.DroppedSource, column)
+		}
+	}
+	for _, column := range liveColumns {
+		if ignoredField(mapping, column) {
+			// 忽略字段不进同步范围，但保留在白名单中以便取消忽略时恢复
+			plan.Whitelist = append(plan.Whitelist, column)
+			continue
+		}
+		targetName := mappedColumn(mapping.FieldMapping, column)
+		if targetColumns[targetName] {
+			plan.Whitelist = append(plan.Whitelist, column)
+			continue
+		}
+		if frozen[column] {
+			plan.FrozenMissingTarget = append(plan.FrozenMissingTarget, column)
+			// 仍在白名单中保留位置，等目标表补列后无需重新预检查即可恢复
+			plan.Whitelist = append(plan.Whitelist, column)
+		} else {
+			plan.NewMissingTarget = append(plan.NewMissingTarget, column)
+		}
+	}
+	return plan
 }
 
 var mysqlIdentifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)

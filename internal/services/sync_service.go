@@ -81,21 +81,81 @@ func (s *SyncService) ReplaceTaskTables(taskID uint, tables []models.SyncTaskTab
 		return err
 	}
 	return s.systemDB.Transaction(func(tx *gorm.DB) error {
+		// 重建表记录前抢救未变更表的冻结元数据（字段白名单、主键信息）。
+		// 否则改个 cron 表达式之类的无关配置也会丢失白名单，
+		// 叠加预检查失败就会造成生产链路中断。
+		var existing []models.SyncTaskTable
+		if err := tx.Where("task_id = ?", taskID).Find(&existing).Error; err != nil {
+			return err
+		}
+		frozenByTable := map[string]models.SyncTaskTable{}
+		for _, old := range existing {
+			frozenByTable[old.SourceTable] = old
+		}
 		if err := tx.Where("task_table_id IN (?)", tx.Model(&models.SyncTaskTable{}).Select("id").Where("task_id = ?", taskID)).Delete(&models.SyncCheckpoint{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("task_id = ?", taskID).Delete(&models.SyncTaskTable{}).Error; err != nil {
 			return err
 		}
+		configChanged := false
 		for i := range tables {
 			tables[i].TaskID, tables[i].Position = taskID, i
+			old, ok := frozenByTable[tables[i].SourceTable]
+			if !ok || len(old.SourceColumns) == 0 {
+				configChanged = true
+				continue
+			}
+			if old.TargetTable != tables[i].TargetTable || !fieldMappingEqual(old.FieldMapping, tables[i].FieldMapping) {
+				configChanged = true
+				continue
+			}
+			// 表配置未变更：保留冻结白名单与主键信息，同步范围不受编辑影响
+			tables[i].SourceColumns = old.SourceColumns
+			tables[i].SourcePrimaryKey = old.SourcePrimaryKey
+			tables[i].TargetPrimaryKey = old.TargetPrimaryKey
+		}
+		if len(existing) != len(tables) {
+			configChanged = true
 		}
 		if err := tx.Create(&tables).Error; err != nil {
 			return err
 		}
 		updates := map[string]interface{}{"source_table": tables[0].SourceTable, "target_table": tables[0].TargetTable, "field_mapping": tables[0].FieldMapping, "validation_status": "pending"}
+		if !configChanged && len(existing) > 0 {
+			// 表集合完全未变更时不动验证状态：白名单已保留，任务可继续运行，
+			// 用户仍可在预检查中查看 schema 演进警告并决定是否采纳新字段。
+			delete(updates, "validation_status")
+		}
 		return tx.Model(&models.SyncTask{}).Where("id = ?", taskID).Updates(updates).Error
 	})
+}
+
+func fieldMappingEqual(a, b models.FieldMapping) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, valueA := range a {
+		if b[key] != valueA {
+			return false
+		}
+	}
+	return true
+}
+
+// allTaskTablesHaveFrozenColumns 判断任务的全部同步表是否都已有冻结字段白名单。
+// 有白名单意味着该表曾成功预检查（或在线加表时冻结），即使后续重检失败
+// 也可按既有范围继续同步。
+func allTaskTablesHaveFrozenColumns(task *models.SyncTask) bool {
+	if len(task.TaskTables) == 0 {
+		return false
+	}
+	for _, table := range task.TaskTables {
+		if len(table.SourceColumns) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 var taskIdentifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
@@ -404,7 +464,13 @@ func (s *SyncService) ExecuteTask(taskID uint) error {
 		return fmt.Errorf("任务已禁用")
 	}
 	if task.ValidationStatus == "pending" || task.ValidationStatus == "failed" {
-		return fmt.Errorf("任务预检查尚未通过")
+		// 预检查未通过不必然阻断执行：已冻结字段白名单的任务
+		// 仍可按既有同步范围继续运行，schema 演进（源表加列、重检失败）
+		// 不应该打断生产同步链路。只有从未成功冻结过字段（全新任务）
+		// 或同步对象被整体替换过（白名单被清空）时才必须重新预检查。
+		if !allTaskTablesHaveFrozenColumns(task) {
+			return fmt.Errorf("任务预检查尚未通过")
+		}
 	}
 	if err := s.ValidateTaskConnections(task.SourceDB, task.TargetDB); err != nil {
 		return err
@@ -449,9 +515,11 @@ func (s *SyncService) ExecuteTask(taskID uint) error {
 
 	startTime := time.Now()
 
-	// 执行同步
+	// 执行同步。已冻结字段白名单的任务走验证后的多表链路，
+	// 即使最近一次重检失败（validation_status=failed）也按既有白名单继续，
+	// 与入口闸门的放行条件保持一致。
 	var rowsAffected int64
-	if task.ValidationStatus == "passed" && len(task.TaskTables) > 0 {
+	if len(task.TaskTables) > 0 && (task.ValidationStatus == "passed" || allTaskTablesHaveFrozenColumns(task)) {
 		rowsAffected, err = s.syncValidatedTask(task)
 	} else {
 		rowsAffected, err = s.syncData(task)
