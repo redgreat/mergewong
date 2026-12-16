@@ -1,5 +1,5 @@
 <script>
-  import { CircleAlert, EllipsisVertical, RefreshCw, Workflow, X } from "lucide-svelte";
+  import { CircleAlert, EllipsisVertical, RefreshCw, Workflow, X } from "@lucide/svelte";
   export let tasks = [], taskPage = 1, taskPageSize = 10, taskTotal = 0, canManage = false;
 	export let onPrev = () => {}, onNext = () => {}, onOpenNew = () => {}, onEdit = () => {}, onDetail = () => {}, onDelete = () => {}, onRefresh = () => {};
   export let onPause = () => {}, onResume = () => {}, onReset = () => {}, onUpdateCheckpoint = () => {};

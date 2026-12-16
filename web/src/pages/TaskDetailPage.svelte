@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { ArrowLeft, Database, Gauge, RefreshCw, RotateCw, ShieldAlert, Workflow, X, ChevronLeft, ChevronRight } from "lucide-svelte";
+  import { ArrowLeft, Database, Gauge, RefreshCw, RotateCw, ShieldAlert, Workflow, X, ChevronLeft, ChevronRight } from "@lucide/svelte";
   import { request } from "../api.js";
   export let task = {};
   export let token = "";

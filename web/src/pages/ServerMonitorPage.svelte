@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { Cpu, Database, HardDrive, MemoryStick, RefreshCw, Save } from "lucide-svelte";
+  import { Cpu, Database, HardDrive, MemoryStick, RefreshCw, Save } from "@lucide/svelte";
   import { request } from "../api.js";
 
   export let token = "";

@@ -1,5 +1,5 @@
 <script>
-  import { BellRing, Database, MonitorCog, PanelLeftClose, PanelLeftOpen, ScrollText, UserRoundCog, Workflow } from "lucide-svelte";
+  import { BellRing, Database, MonitorCog, PanelLeftClose, PanelLeftOpen, ScrollText, UserRoundCog, Workflow } from "@lucide/svelte";
 
   export let token = "";
   export let view = "login";

@@ -1,5 +1,5 @@
 <script>
-  import { RefreshCw, UsersRound } from "lucide-svelte";
+  import { RefreshCw, UsersRound } from "@lucide/svelte";
 
   export let users = [];
   export let userPage = 1;

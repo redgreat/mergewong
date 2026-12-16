@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { CircleAlert, CircleCheck, X } from "lucide-svelte";
+  import { CircleAlert, CircleCheck, X } from "@lucide/svelte";
   import { request } from "./api.js";
   import Sidebar from "./components/Sidebar.svelte";
   import Topbar from "./components/Topbar.svelte";

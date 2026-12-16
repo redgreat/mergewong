@@ -1,5 +1,5 @@
 <script>
-  import { Check, ChevronDown, CircleHelp, Plus, Search, Trash2, X } from "lucide-svelte";
+  import { Check, ChevronDown, CircleHelp, Plus, Search, Trash2, X } from "@lucide/svelte";
   import { request } from "../api.js";
 
   export let open = false;

@@ -1,5 +1,5 @@
 <script>
-  import { RefreshCw, ScrollText, Search } from "lucide-svelte";
+  import { RefreshCw, ScrollText, Search } from "@lucide/svelte";
   let taskQuery = "";
   let resultsOpen = false;
   $: filteredTasks = tasks.filter((task) => task.name.toLowerCase().includes(taskQuery.trim().toLowerCase())).slice(0, 8);

@@ -1,5 +1,5 @@
 <script>
-  import { Database, RefreshCw, EllipsisVertical } from "lucide-svelte";
+  import { Database, RefreshCw, EllipsisVertical } from "@lucide/svelte";
   export let connections = [];
   export let tasks = [];
   export let connectionPage = 1;

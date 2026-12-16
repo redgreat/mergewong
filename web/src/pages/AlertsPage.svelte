@@ -1,5 +1,5 @@
 <script>
-  import { BellRing, RefreshCw } from "lucide-svelte";
+  import { BellRing, RefreshCw } from "@lucide/svelte";
   export let channels = [];
   export let alertPage = 1;
   export let alertPageSize = 10;

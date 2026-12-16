@@ -1,5 +1,5 @@
 <script>
-  import { X } from "lucide-svelte";
+  import { X } from "@lucide/svelte";
   export let open = false;
   export let form = {};
   export let onClose = () => {};

@@ -1,5 +1,5 @@
 <script>
-  import { ChevronDown, KeyRound, LogOut, Moon, Sun, UserRound } from "lucide-svelte";
+  import { ChevronDown, KeyRound, LogOut, Moon, Sun, UserRound } from "@lucide/svelte";
 
   export let view = "login";
   export let token = "";
