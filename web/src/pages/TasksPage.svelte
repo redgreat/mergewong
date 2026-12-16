@@ -79,7 +79,7 @@
           <td>{#if task.sync_type === "full"}{((task.task_tables || []).reduce((s, t) => s + Number(t.snapshot_processed || 0), 0) / Math.max(1, (task.task_tables || []).reduce((s, t) => s + Number(t.snapshot_total || 0), 0)) * 100).toFixed(1)}%{:else}{delayText(task.delay_seconds)}{/if}</td><td>{speedText(task.rows_per_second)}</td><td>{task.alert_channel?.name || "-"}</td>
           {#if canManage}<td><div class="task-operation"><button class="icon-button" aria-label={`操作 ${task.name}`} on:click|stopPropagation={(e) => toggleMenu(e, task.id)}><EllipsisVertical size={17} /></button>{#if menuTaskId === task.id}<div class="operation-menu" style={menuStyle}>
             {#if runningStates.includes(task.runtime_status)}<button on:click={() => { menuTaskId = null; onPause(task); }}>暂停</button>{:else}<button disabled={task.validation_status !== "passed"} on:click={() => { menuTaskId = null; onResume(task); }}>开始</button>{/if}
-            {#if task.sync_type === "full"}<button disabled={runningStates.includes(task.runtime_status)} on:click={() => { menuTaskId = null; resetTask = task; }}>重置任务</button>{/if}
+            {#if task.sync_type === "full" || task.sync_type === "full_cdc"}<button disabled={runningStates.includes(task.runtime_status)} on:click={() => { menuTaskId = null; resetTask = task; }}>重置任务</button>{/if}
             <button on:click={() => { menuTaskId = null; onEdit(task); }}>修改同步对象</button>
 			<button on:click={() => { menuTaskId = null; onDetail(task); }}>详情</button>
             <button disabled={!canEditCheckpoint(task)} on:click={() => openCheckpoint(task)}>修改 Binlog 位点</button>
@@ -96,4 +96,22 @@
 {#if detailTask}<div class="modal-layer"><button class="modal-backdrop" aria-label="关闭" on:click={() => (detailTask = null)}></button><div class="modal compact-modal"><div class="modal-header"><h3>同步失败详情</h3><button class="ghost icon" on:click={() => (detailTask = null)}><X size={17} /></button></div><div class="error-detail"><strong>{detailTask.name}</strong><p>{detailTask.last_run_message || "未记录错误详情"}</p></div><div class="actions"><button on:click={() => (detailTask = null)}>关闭</button></div></div></div>{/if}
 {#if checkpointTask}<div class="modal-layer"><button class="modal-backdrop" aria-label="关闭" on:click={() => (checkpointTask = null)}></button><div class="modal compact-modal"><div class="modal-header"><h3>修改 Binlog 位点</h3><button class="ghost icon" on:click={() => (checkpointTask = null)}><X size={17} /></button></div><div class="form-grid single-column"><label>File<input bind:value={checkpoint.file} placeholder="例如：mysql-bin.000123" /></label><label>Position<input type="number" min="4" bind:value={checkpoint.position} placeholder="SHOW MASTER STATUS 中的 Position" /></label></div><div class="actions"><button disabled={savingCheckpoint || !checkpoint.file.trim()} on:click={saveCheckpoint}>{savingCheckpoint ? "保存中…" : "保存位点"}</button><button class="ghost" on:click={() => (checkpointTask = null)}>取消</button></div></div></div>{/if}
 {#if deleteTask}<div class="modal-layer"><button class="modal-backdrop" aria-label="关闭" on:click={() => (deleteTask = null)}></button><div class="modal compact-modal"><div class="modal-header"><h3>确认删除任务</h3><button class="ghost icon" on:click={() => (deleteTask = null)}><X size={17} /></button></div><p>确定删除“{deleteTask.name}”吗？任务配置会被删除，同步日志会保留。</p><div class="actions"><button class="danger" on:click={() => { const task = deleteTask; deleteTask = null; onDelete(task); }}>确认删除</button><button class="ghost" on:click={() => (deleteTask = null)}>取消</button></div></div></div>{/if}
-{#if resetTask}<div class="modal-layer"><button class="modal-backdrop" aria-label="关闭" on:click={() => (resetTask = null)}></button><div class="modal compact-modal"><div class="modal-header"><h3>确认重置任务</h3><button class="ghost icon" on:click={() => (resetTask = null)}><X size={17} /></button></div><p>重置“{resetTask.name}”会清空全量同步进度，并从第一行重新导入。确定继续吗？</p><div class="actions"><button class="danger" on:click={() => { const task = resetTask; resetTask = null; onReset(task); }}>确认重置</button><button class="ghost" on:click={() => (resetTask = null)}>取消</button></div></div></div>{/if}
+{#if resetTask}
+<div class="modal-layer">
+  <button class="modal-backdrop" aria-label="关闭" on:click={() => (resetTask = null)}></button>
+  <div class="modal compact-modal">
+    <div class="modal-header"><h3>确认重置任务</h3><button class="ghost icon" on:click={() => (resetTask = null)}><X size={17} /></button></div>
+    {#if resetTask.sync_type === 'full_cdc'}
+      <p>重置“{resetTask.name}”会重新捕获当前 Binlog 位点，先全量重新初始化，完成后从该位点继续消费增量。扫描期间的源端变更会由 CDC 自动补齐，不会丢数。</p>
+      {#if resetTask.truncate_before_sync}
+        <p class="confirm-compare-warn">已开启“全量初始化前清空目标表”：未配置 WHERE 条件的表会被清空后重建，重建期间目标表数据不完整，下游读取会受影响。</p>
+      {:else}
+        <p class="confirm-compare-warn">未开启“全量初始化前清空目标表”：本次按主键覆盖写入，源端已删除的行会残留在目标表。如需与源端完全一致，请先在“修改同步对象”中开启该选项。</p>
+      {/if}
+    {:else}
+      <p>重置“{resetTask.name}”会清空全量同步进度，并从第一行重新导入。确定继续吗？</p>
+    {/if}
+    <div class="actions"><button class="danger" on:click={() => { const task = resetTask; resetTask = null; onReset(task); }}>确认重置</button><button class="ghost" on:click={() => (resetTask = null)}>取消</button></div>
+  </div>
+</div>
+{/if}

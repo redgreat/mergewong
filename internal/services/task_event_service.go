@@ -121,14 +121,16 @@ func (s *SyncService) ResumeTask(taskID uint) error {
 	return s.ExecuteTask(taskID)
 }
 
-// ResetTask 重置全量同步任务，清除检查点后从头执行
+// ResetTask 重置同步任务：清除全量检查点后从头执行。
+// 全量+CDC 任务会一并删除 Binlog 检查点，下次启动时重新捕获当前位点，
+// 先全量初始化再从该位点消费增量；纯 CDC 任务没有全量语义，不支持重置。
 func (s *SyncService) ResetTask(taskID uint) error {
 	task, err := s.GetTask(taskID)
 	if err != nil {
 		return err
 	}
-	if task.SyncType != "full" {
-		return fmt.Errorf("只有全量同步任务支持重置")
+	if task.SyncType != "full" && task.SyncType != "full_cdc" {
+		return fmt.Errorf("只有全量同步或全量+CDC 任务支持重置")
 	}
 	if task.RuntimeStatus == "initializing" || task.RuntimeStatus == "catching_up" || task.RuntimeStatus == "cdc_running" {
 		return fmt.Errorf("任务运行中不能重置，请先暂停")
@@ -155,6 +157,19 @@ func (s *SyncService) ResetTask(taskID uint) error {
 	}
 	if err := s.clearSnapshotState(tableIDs); err != nil {
 		return err
+	}
+	if task.SyncType == "full_cdc" {
+		// 删除 Binlog 检查点：启动时重新执行 SHOW MASTER STATUS 捕获当前位点，
+		// 保证位点捕获先于全量扫描，扫描期间的源端变更由后续 CDC 幂等重放。
+		// 旧 XA 残留属于被丢弃的位点区间，一并清除。
+		if err := s.systemDB.Where("task_id = ?", task.ID).Delete(&models.SyncCDCCheckpoint{}).Error; err != nil {
+			return err
+		}
+		if err := s.systemDB.Where("task_id = ?", task.ID).Delete(&models.SyncXAPreparedTransaction{}).Error; err != nil {
+			return err
+		}
+		s.RecordTaskEvent(task, "task_reset", "control", "success", "任务已重置，将重新捕获 Binlog 位点并全量初始化", "", 0, 0)
+		return nil
 	}
 	s.RecordTaskEvent(task, "task_reset", "control", "success", "任务已重置，将从头发起全量同步", "", 0, 0)
 	return nil

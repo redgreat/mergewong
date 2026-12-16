@@ -57,11 +57,11 @@ cd web && npm ci && npm run build
 `internal/services/cdc_filter_integration_test.go` 由 `MW_TEST_MYSQL_DSN` 环境变量启用，未设置时自动跳过。测试会在目标实例上 DROP/CREATE `mw_itest_src`、`mw_itest_dst` 两个库，**不要指向有业务数据的实例**。本机已解压便携 MariaDB 到 `D:\mwtest`（root/root，端口 3307）：
 
 ```bash
-cd /d/mwtest/mariadb-11.4.14-winx64 && bin/mysqld.exe --datadir='D:\mwtest\data' --port=3307 --console &
+cd /d/mwtest/mariadb-11.4.14-winx64 && bin/mysqld.exe --datadir='D:\mwtest\data' --port=3307 --log-bin=mysql-bin --binlog-format=ROW --server-id=1 --expire-logs-days=7 --console &
 MW_TEST_MYSQL_DSN='root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4&parseTime=True&loc=Local' go test ./internal/services/ -run TestCDCFilterIntegration -v
 ```
 
-CI（test.yml / release.yml）用 mysql:8.4 service 自动跑同一批测试。
+启动参数必须带 `--log-bin`（CDC 链路测试需要 binlog）；重置链路用例（task_reset_integration_test.go）还会 DROP/CREATE `mw_itest_sys` 系统库。CI（test.yml / release.yml）用 mysql:8.4 service 自动跑同一批测试。
 
 ## 前端工具链
 
