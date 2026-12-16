@@ -44,3 +44,25 @@ cd web && npm ci && npm run build
 ## 已知遗留
 
 项目从 `apiwong` 复制而来，Go module、import、二进制名、Docker 名称、页面标题及部分文档仍有旧名称。统一重命名应作为一个独立变更完成，并在改后运行全量编译和容器构建验证。
+
+## CDC 过滤语义（custom_where）
+
+- 带 `custom_where` 的表，CDC 不信任事件值，按主键回源查询 `WHERE pk IN (...) AND (custom_where)`：命中 upsert、未命中按目标主键删除。这同时覆盖插入、移入、移出、源端删除四种情况，且重放幂等。
+- 无过滤条件的表保持事件直写路径，零额外开销；不要在公共路径上为所有表加回源查询。
+- 同一事务（含合并缓冲）内同一主键只保留最后一个操作，避免 delete-then-insert（REPLACE INTO）被重放成先写后删。
+- `applyCDCTransaction` 的 task 参数不能为 nil（过滤表需要 SourceDB 回源）；在线加表追平路径也走同一函数。
+
+## MySQL 集成测试
+
+`internal/services/cdc_filter_integration_test.go` 由 `MW_TEST_MYSQL_DSN` 环境变量启用，未设置时自动跳过。测试会在目标实例上 DROP/CREATE `mw_itest_src`、`mw_itest_dst` 两个库，**不要指向有业务数据的实例**。本机已解压便携 MariaDB 到 `D:\mwtest`（root/root，端口 3307）：
+
+```bash
+cd /d/mwtest/mariadb-11.4.14-winx64 && bin/mysqld.exe --datadir='D:\mwtest\data' --port=3307 --console &
+MW_TEST_MYSQL_DSN='root:root@tcp(127.0.0.1:3307)/?charset=utf8mb4&parseTime=True&loc=Local' go test ./internal/services/ -run TestCDCFilterIntegration -v
+```
+
+CI（test.yml / release.yml）用 mysql:8.4 service 自动跑同一批测试。
+
+## 前端工具链
+
+vite 8 + svelte 5 + @lucide/svelte（lucide-svelte 已弃用改名）。npm audit 必须保持 0 vulnerabilities；升级依赖后跑 `npm audit` 确认。svelte 5 兼容模式下 `on:` 指令和 `$:` 响应式语句仍可用，但新代码应使用 runes 风格。

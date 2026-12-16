@@ -164,6 +164,17 @@ func (s *SyncService) PrecheckTask(taskID uint) (*PrecheckResult, error) {
 			continue
 		}
 		permissionRows.Close()
+		// 过滤条件会进入全量、补数和 CDC 回源确认的 SQL，必须在这里提前验证，
+		// 否则非法条件要到同步或 CDC 运行时才暴露，且会让 CDC 反复失败停止
+		if strings.TrimSpace(mapping.CustomWhere) != "" {
+			filterRows, filterErr := sourceDB.Raw("SELECT 1 FROM `" + mapping.SourceTable + "` WHERE (" + mapping.CustomWhere + ") LIMIT 0").Rows()
+			if filterErr != nil {
+				add("error", object, "过滤条件不是合法 SQL 或引用了不存在的字段: "+filterErr.Error())
+				continue
+			}
+			filterRows.Close()
+			add("success", object, "过滤条件校验通过")
+		}
 		pk := primaryKeyOf(sourceColumns)
 		if pk == "" {
 			add("error", object, "源表没有单列主键，无法稳定分页和幂等写入")

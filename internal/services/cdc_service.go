@@ -1087,69 +1087,81 @@ func applyCDCTransaction(db *gorm.DB, operations []cdcOperation, task *models.Sy
 	if len(operations) == 0 {
 		return nil
 	}
-	// 1. 按 (mapping) 分组：upsert 行合并为批量，delete 逐条处理
-	type upsertGroup struct {
-		mapping *models.SyncTaskTable
-		columns []string
-		rows    []map[string]interface{}
-	}
-	groups := make(map[*models.SyncTaskTable]*upsertGroup)
-	var deletes []cdcOperation
+	// 按同步表分组，保持表的首次出现顺序；组内同一主键压缩为最后一个操作，
+	// 避免 delete-then-insert（REPLACE INTO 等）被重放成先写后删
+	order := []*models.SyncTaskTable{}
+	byMapping := make(map[*models.SyncTaskTable][]cdcOperation)
 	for _, op := range operations {
-		if op.kind == "upsert" {
-			g := groups[op.mapping]
-			if g == nil {
-				g = &upsertGroup{mapping: op.mapping, columns: op.columns}
-				groups[op.mapping] = g
-			}
-			row := make(map[string]interface{}, len(op.columns))
-			for i, column := range op.columns {
-				row[column] = normalizeMySQLScannedValue(op.values[i])
-			}
-			g.rows = append(g.rows, row)
-		} else {
-			deletes = append(deletes, op)
+		if _, ok := byMapping[op.mapping]; !ok {
+			order = append(order, op.mapping)
 		}
+		byMapping[op.mapping] = append(byMapping[op.mapping], op)
 	}
-	// 每批次独立提交，避免单个大事务导致 undo 膨胀和锁竞争
-	// 每写完一批就更新一次任务延迟和速率，避免大事务期间前端指标不刷新
+	var sourceDB *gorm.DB
 	processedTotal := 0
-	for _, g := range groups {
-		batchSize := cdcMaxBatchRows(task)
-		rows := g.rows
-		for start := 0; start < len(rows); start += batchSize {
-			end := start + batchSize
-			if end > len(rows) {
-				end = len(rows)
-			}
-			batchStart := time.Now()
-			if err := writeMySQLBatch(db, g.mapping, g.columns, rows[start:end]); err != nil {
-				return err
-			}
-			processedTotal += end - start
-			if task != nil && systemDB != nil {
-				applyCDCProgress(systemDB, task.ID, end-start, time.Since(batchStart), streamStarted, processedTotal)
-			}
-			log.Printf("[CDC] 大事务写入进度: task=%d batch=%d total=%d/%d 行", task.ID, end-start, processedTotal, len(operations))
-		}
-		log.Printf("[CDC] 大事务写入完成: task=%d 总行数 %d 批大小 %d", task.ID, len(rows), batchSize)
-	}
-	// delete 操作也独立提交
-	for _, op := range deletes {
-		pkIndex := -1
-		for i, column := range op.columns {
-			if column == op.mapping.SourcePrimaryKey {
-				pkIndex = i
-				break
-			}
-		}
-		if pkIndex < 0 {
-			return fmt.Errorf("表 %s 缺少主键列", op.mapping.SourceTable)
-		}
-		if err := db.Exec("DELETE FROM "+quoteMySQL(op.mapping.TargetTable)+" WHERE "+quoteMySQL(op.mapping.TargetPrimaryKey)+" = ?", normalizeMySQLScannedValue(op.values[pkIndex])).Error; err != nil {
+	for _, mapping := range order {
+		compacted, err := compactCDCOperations(byMapping[mapping])
+		if err != nil {
 			return err
 		}
+		// 带 custom_where 的表走回源确认：以源端当前状态和过滤条件决定 upsert 还是删除，
+		// 保证过滤范围外的行不会进入目标表，移出范围的行会被清掉
+		if hasCustomWhere(mapping) {
+			if task == nil {
+				return fmt.Errorf("过滤表 %s 回源确认需要任务上下文", mapping.SourceTable)
+			}
+			if sourceDB == nil {
+				sourceDB, err = database.GetManager().GetConnection(task.SourceDB)
+				if err != nil {
+					return fmt.Errorf("过滤表 %s 回源确认需要源库连接: %w", mapping.SourceTable, err)
+				}
+			}
+			processed, err := applyFilteredCDCGroup(db, sourceDB, task, mapping, compacted)
+			processedTotal += processed
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		upsertRows, deletePKs, err := directCDCRows(compacted)
+		if err != nil {
+			return err
+		}
+		if err := writeCDCUpserts(db, mapping, compacted[0].columns, upsertRows, task, systemDB, streamStarted, &processedTotal, len(operations)); err != nil {
+			return err
+		}
+		if err := deleteMySQLRowsByPKs(db, mapping.TargetTable, mapping.TargetPrimaryKey, deletePKs); err != nil {
+			return err
+		}
+		processedTotal += len(deletePKs)
 	}
+	return nil
+}
+
+// writeCDCUpserts 分批量写入 upsert 行。
+// 每批次独立提交，避免单个大事务导致 undo 膨胀和锁竞争；
+// 每写完一批就更新一次任务延迟和速率，避免大事务期间前端指标不刷新
+func writeCDCUpserts(db *gorm.DB, mapping *models.SyncTaskTable, columns []string, rows []map[string]interface{}, task *models.SyncTask, systemDB *gorm.DB, streamStarted time.Time, processedTotal *int, totalOps int) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	batchSize := cdcMaxBatchRows(task)
+	for start := 0; start < len(rows); start += batchSize {
+		end := start + batchSize
+		if end > len(rows) {
+			end = len(rows)
+		}
+		batchStart := time.Now()
+		if err := writeMySQLBatch(db, mapping, columns, rows[start:end]); err != nil {
+			return err
+		}
+		*processedTotal += end - start
+		if task != nil && systemDB != nil {
+			applyCDCProgress(systemDB, task.ID, end-start, time.Since(batchStart), streamStarted, *processedTotal)
+		}
+		log.Printf("[CDC] 大事务写入进度: task=%d batch=%d total=%d/%d 行", task.ID, end-start, *processedTotal, totalOps)
+	}
+	log.Printf("[CDC] 大事务写入完成: task=%d 总行数 %d 批大小 %d", task.ID, len(rows), batchSize)
 	return nil
 }
 
