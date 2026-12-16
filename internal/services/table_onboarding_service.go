@@ -22,6 +22,9 @@ func (s *SyncService) AddTaskTablesOnline(taskID uint, requested []models.SyncTa
 	if err != nil {
 		return nil, err
 	}
+	if task.RepairStatus == "comparing" || task.RepairStatus == "repairing" {
+		return nil, fmt.Errorf("数据修复任务执行中，不能新增同步对象")
+	}
 	existing := map[string]models.SyncTaskTable{}
 	for _, table := range task.TaskTables {
 		existing[table.SourceTable] = table
@@ -73,7 +76,17 @@ func (s *SyncService) AddTaskTablesOnline(taskID uint, requested []models.SyncTa
 	if len(added) == 0 {
 		return nil, nil
 	}
-	if err := s.systemDB.Create(&added).Error; err != nil {
+	repairTaskStateMu.Lock()
+	var current models.SyncTask
+	err = s.systemDB.Select("id", "repair_status").First(&current, taskID).Error
+	if err == nil && (current.RepairStatus == "comparing" || current.RepairStatus == "repairing") {
+		err = fmt.Errorf("数据修复任务执行中，不能新增同步对象")
+	}
+	if err == nil {
+		err = s.systemDB.Create(&added).Error
+	}
+	repairTaskStateMu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	ids := make([]uint, len(added))
@@ -138,6 +151,11 @@ func (s *SyncService) runTableOnboarding(taskID uint, tableIDs []uint) {
 		return
 	}
 
+	_ = s.systemDB.Model(&models.SyncTaskTable{}).Where("id IN ?", tableIDs).Updates(map[string]interface{}{"progress_message": "等待数据修复结束后合并到主同步链路"}).Error
+	if err := s.waitForRepairIdle(taskID); err != nil {
+		fail(err)
+		return
+	}
 	GetCDCManager().StopTask(taskID)
 	if err := s.systemDB.Where("task_id = ?", taskID).First(&main).Error; err != nil {
 		fail(err)
@@ -160,6 +178,19 @@ func (s *SyncService) runTableOnboarding(taskID uint, tableIDs []uint) {
 	s.RecordTaskEvent(task, "tables_merged", "object_onboarding", "success", "新增同步对象已追平并合并", fmt.Sprintf("合并位点 %s:%d", finalTarget.Name, finalTarget.Pos), initialized, 0)
 	if err := GetCDCManager().StartTask(taskID); err != nil {
 		fail(err)
+	}
+}
+
+func (s *SyncService) waitForRepairIdle(taskID uint) error {
+	for {
+		var task models.SyncTask
+		if err := s.systemDB.Select("id", "repair_status").First(&task, taskID).Error; err != nil {
+			return err
+		}
+		if task.RepairStatus != "repairing" {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 

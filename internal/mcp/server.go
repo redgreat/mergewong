@@ -7,28 +7,33 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redgreat/mergewong/internal/config"
 	"github.com/redgreat/mergewong/internal/models"
 	"github.com/redgreat/mergewong/internal/services"
 )
 
 const maxBody = 1 << 20
+const latestProtocolVersion = "2025-06-18"
 
 type Server struct {
-	auth        *services.AuthService
-	sync        *services.SyncService
-	connections *services.ConnectionService
-	db          *services.DBService
+	auth           *services.AuthService
+	sync           *services.SyncService
+	connections    *services.ConnectionService
+	db             *services.DBService
+	allowedOrigins []string
 }
 
-func NewServer() *Server {
+func NewServer(allowedOrigins ...string) *Server {
 	return &Server{
-		auth:        services.NewAuthService(),
-		sync:        services.NewSyncService(),
-		connections: services.NewConnectionService(),
-		db:          services.NewDBService(),
+		auth:           services.NewAuthService(),
+		sync:           services.NewSyncService(),
+		connections:    services.NewConnectionService(),
+		db:             services.NewDBService(),
+		allowedOrigins: allowedOrigins,
 	}
 }
 
@@ -49,6 +54,14 @@ func (s *Server) Handle(c *gin.Context) {
 	if c.Request.Method != http.MethodPost {
 		c.Header("Allow", "POST")
 		writeJSON(c, http.StatusMethodNotAllowed, rpcError(nil, -32000, "请使用 POST /mcp"))
+		return
+	}
+	if !originAllowed(c.GetHeader("Origin"), s.allowedOrigins) {
+		writeJSON(c, http.StatusForbidden, rpcError(nil, -32000, "Origin 不在 MCP 允许列表中"))
+		return
+	}
+	if version := strings.TrimSpace(c.GetHeader("MCP-Protocol-Version")); version != "" && !supportedVersion(version) {
+		writeJSON(c, http.StatusBadRequest, rpcError(nil, -32000, "不支持的 MCP-Protocol-Version"))
 		return
 	}
 
@@ -82,6 +95,7 @@ func (s *Server) Handle(c *gin.Context) {
 
 	var responses []map[string]any
 	for _, req := range reqs {
+		auditWriteToolCall(user, c, req)
 		out := s.dispatch(user, req)
 		if !out.notify {
 			responses = append(responses, out.body)
@@ -157,25 +171,79 @@ func (s *Server) callTool(user *models.User, params map[string]any) map[string]a
 	return toolText(payload)
 }
 
+func auditWriteToolCall(user *models.User, c *gin.Context, req rpcRequest) {
+	if req.Method != "tools/call" {
+		return
+	}
+	var params struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(req.Params, &params); err != nil || !isWriteTool(params.Name) {
+		return
+	}
+	log.Printf("MCP 写工具调用 user_id=%d username=%q tool=%s ip=%s", user.ID, user.Username, params.Name, c.ClientIP())
+}
+
 func initializeResult(params map[string]any) map[string]any {
-	version := "2025-03-26"
+	version := latestProtocolVersion
 	if requested, _ := params["protocolVersion"].(string); supportedVersion(requested) {
 		version = requested
 	}
 	return map[string]any{
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
-		"serverInfo":      map[string]any{"name": "mergewong", "version": "1.0.0"},
-		"instructions":    "MergeWong 数据库同步。只读用户只能查询。create_task 是初始版本：创建后任务停用并等待预检查。repair_time_range 按时间段补目标缺少的行，补完后不会自动重新开始实时同步。",
+		"serverInfo":      map[string]any{"name": "mergewong", "version": config.Version},
+		"instructions":    "MergeWong 数据库同步。只读用户只能查询。create_task 是初始版本：创建后任务停用并等待预检查。repair_time_range 按时间段补目标缺少的行；若实时同步原本在运行，补数结束后会自动恢复。",
 	}
 }
 
 func supportedVersion(version string) bool {
 	switch version {
-	case "2024-11-05", "2025-03-26", "2025-06-18":
+	case "2025-03-26", latestProtocolVersion:
 		return true
 	default:
 		return false
+	}
+}
+
+func originAllowed(origin string, allowed []string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return true
+	}
+	normalized := normalizeOrigin(origin)
+	if normalized == "" {
+		return false
+	}
+	for _, item := range allowed {
+		if normalizeOrigin(item) == normalized {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeOrigin(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return scheme + "://" + hostWithoutDefaultPort(scheme, parsed.Host)
+}
+
+func hostWithoutDefaultPort(scheme, host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	switch scheme {
+	case "http":
+		return strings.TrimSuffix(host, ":80")
+	case "https":
+		return strings.TrimSuffix(host, ":443")
+	default:
+		return host
 	}
 }
 
@@ -187,10 +255,7 @@ func accessKey(c *gin.Context) string {
 	if len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ") {
 		return strings.TrimSpace(auth[7:])
 	}
-	if key := strings.TrimSpace(c.Query("key")); key != "" {
-		return key
-	}
-	return strings.TrimSpace(c.Query("access_key"))
+	return ""
 }
 
 func parseRequests(body []byte) ([]rpcRequest, bool, error) {

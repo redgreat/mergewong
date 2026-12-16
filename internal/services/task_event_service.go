@@ -114,6 +114,9 @@ func (s *SyncService) ResumeTask(taskID uint) error {
 	if task.ValidationStatus != "passed" {
 		return fmt.Errorf("任务预检查尚未通过")
 	}
+	if task.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复写入中，不能启动同步")
+	}
 	s.RecordTaskEvent(task, "task_resumed", "control", "success", "任务开始运行", "", 0, 0)
 	return s.ExecuteTask(taskID)
 }
@@ -129,6 +132,9 @@ func (s *SyncService) ResetTask(taskID uint) error {
 	}
 	if task.RuntimeStatus == "initializing" || task.RuntimeStatus == "catching_up" || task.RuntimeStatus == "cdc_running" {
 		return fmt.Errorf("任务运行中不能重置，请先暂停")
+	}
+	if task.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复写入中，不能重置任务")
 	}
 	var tables []models.SyncTaskTable
 	if err := s.systemDB.Select("id").Where("task_id = ?", task.ID).Find(&tables).Error; err != nil {
@@ -156,7 +162,7 @@ func (s *SyncService) UpdateBinlogPosition(taskID uint, file string, position ui
 	if task.SyncType != "cdc" && task.SyncType != "full_cdc" {
 		return fmt.Errorf("该任务不是 Binlog CDC 任务")
 	}
-	if file == "" || position < 4 {
+	if file == "" || position < 4 || !binlogFilePattern.MatchString(file) {
 		return fmt.Errorf("请填写有效的 Binlog file 和 position")
 	}
 	var checkpoint models.SyncCDCCheckpoint

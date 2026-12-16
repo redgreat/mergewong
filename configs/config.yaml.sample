@@ -6,6 +6,10 @@ jwt:
   secret: "xxx"
   expire_time: 4 # JWT 过期时间（小时）
 
+mcp:
+  enabled: false
+  allowed_origins: []
+
 # 系统数据库（存储用户、任务配置等）
 databases:
   system:
@@ -14,7 +18,7 @@ databases:
     port: 5432
     database: "mergewong"
     username: "mergewong"
-    password: "MergeWong@2026!" # 仅示例，生产环境必须修改
+    password: "change-me" # 仅示例，生产环境必须修改
     charset: "utf8"
     max_idle: 10
     max_open: 100

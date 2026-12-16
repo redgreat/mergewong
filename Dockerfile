@@ -7,13 +7,14 @@ COPY web/ ./
 RUN npm run build
 
 FROM golang:1.25-alpine AS go-builder
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/mergewong ./cmd/server
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/redgreat/mergewong/internal/config.Version=${VERSION}" -o /out/mergewong ./cmd/server
 
 FROM alpine:3.22
 ARG VERSION=dev

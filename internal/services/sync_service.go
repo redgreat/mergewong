@@ -463,6 +463,9 @@ func (s *SyncService) ExecuteTask(taskID uint) error {
 	if err != nil {
 		return err
 	}
+	if task.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复写入中，不能启动同步")
+	}
 	if task.SyncType == "cdc" || task.SyncType == "full_cdc" {
 		return GetCDCManager().StartTask(taskID)
 	}

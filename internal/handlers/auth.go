@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"log"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -183,6 +184,22 @@ func (h *AuthHandler) CreateUser(c *gin.Context) {
 		return
 	}
 	utils.SuccessWithMessage(c, "用户创建成功", user)
+}
+
+func (h *AuthHandler) RotateUserMCPKey(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		utils.BadRequest(c, "用户 ID 无效")
+		return
+	}
+	key, err := h.authService.RotateMCPKey(uint(id))
+	if err != nil {
+		utils.Error(c, 404, err.Error())
+		return
+	}
+	operatorID, _ := c.Get("user_id")
+	log.Printf("MCP 密钥已重置 operator_user_id=%v target_user_id=%d ip=%s", operatorID, id, c.ClientIP())
+	utils.SuccessWithMessage(c, "MCP 密钥已重置，旧密钥已失效", gin.H{"user_id": uint(id), "mcp_key": key})
 }
 
 type AdminUpdateUserRequest struct {

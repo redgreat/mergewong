@@ -56,14 +56,27 @@ func TestInitializeEchoesProtocol(t *testing.T) {
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`"abc"`),
 		Method:  "initialize",
-		Params:  json.RawMessage(`{"protocolVersion":"2024-11-05"}`),
+		Params:  json.RawMessage(`{"protocolVersion":"2025-03-26"}`),
 	})
 	result := out.body["result"].(map[string]any)
-	if result["protocolVersion"] != "2024-11-05" {
+	if result["protocolVersion"] != "2025-03-26" {
 		t.Fatalf("protocol = %v", result["protocolVersion"])
 	}
 	if string(out.body["id"].(json.RawMessage)) != `"abc"` {
 		t.Fatalf("id = %s", out.body["id"])
+	}
+}
+
+func TestInitializeUnsupportedUsesLatest(t *testing.T) {
+	out := (&Server{}).dispatch(&models.User{Role: "viewer"}, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  "initialize",
+		Params:  json.RawMessage(`{"protocolVersion":"2024-11-05"}`),
+	})
+	result := out.body["result"].(map[string]any)
+	if result["protocolVersion"] != latestProtocolVersion {
+		t.Fatalf("protocol = %v", result["protocolVersion"])
 	}
 }
 
@@ -210,5 +223,61 @@ func TestGetMethodNotAllowed(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestWriteToolsAreMarkedDestructive(t *testing.T) {
+	for _, tool := range toolDefinitions(true) {
+		annotations := tool["annotations"].(map[string]any)
+		name := tool["name"].(string)
+		if isWriteTool(name) && annotations["destructiveHint"] != true {
+			t.Fatalf("%s 应标记 destructiveHint", name)
+		}
+		if !isWriteTool(name) && annotations["readOnlyHint"] != true {
+			t.Fatalf("%s 应标记 readOnlyHint", name)
+		}
+	}
+}
+
+func TestOriginAllowed(t *testing.T) {
+	if !originAllowed("", nil) {
+		t.Fatal("无 Origin 的非浏览器客户端应允许")
+	}
+	if originAllowed("https://example.com", nil) {
+		t.Fatal("未配置允许列表时浏览器 Origin 应拒绝")
+	}
+	if originAllowed("https://evil.example", []string{"https://mcp.example.com"}) {
+		t.Fatal("不在允许列表的 Origin 应拒绝")
+	}
+	if !originAllowed("https://mcp.example.com", []string{"https://mcp.example.com"}) {
+		t.Fatal("显式允许列表应放行")
+	}
+}
+
+func TestAccessKeyIgnoresQueryString(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/mcp?access_key=abcdef", nil)
+	if got := accessKey(ctx); got != "" {
+		t.Fatalf("query key = %q", got)
+	}
+	ctx.Request.Header.Set("X-Access-Key", "abc")
+	if got := accessKey(ctx); got != "abc" {
+		t.Fatalf("header key = %q", got)
+	}
+}
+
+func TestCreateTaskDoesNotTruncateByDefault(t *testing.T) {
+	task, _, _, err := buildCreateTask(1, map[string]any{
+		"name": "全量", "source_db": "a", "target_db": "b", "sync_type": "full",
+		"schedule_type": "manual",
+		"tables":        []any{map[string]any{"source_table": "t1", "target_table": "t2"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.TruncateBeforeSync {
+		t.Fatal("MCP 创建任务默认不应清空目标表")
 	}
 }

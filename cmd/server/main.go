@@ -136,6 +136,9 @@ func main() {
 	if err := migrator.Run(systemDB); err != nil {
 		log.Fatalf("数据库迁移失败: %v", err)
 	}
+	if err := services.NewRepairService().RecoverInterruptedJobs(); err != nil {
+		log.Printf("清理中断的数据修复任务失败: %v", err)
+	}
 
 	connectionService := services.NewConnectionService()
 	if err := connectionService.LoadEnabledConnections(); err != nil {
@@ -155,7 +158,14 @@ func main() {
 	router := gin.New()
 	router.Use(middleware.Logger(), middleware.CORS(), gin.Recovery())
 
-	router.Any("/mcp", mcp.NewServer().Handle)
+	if config.AppConfig.MCP.Enabled {
+		router.Any("/mcp", mcp.NewServer(config.AppConfig.MCP.AllowedOrigins...).Handle)
+		log.Println("MCP 服务已启用: /mcp")
+	} else {
+		router.Any("/mcp", func(c *gin.Context) {
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "MCP 服务未启用"})
+		})
+	}
 
 	router.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
@@ -180,6 +190,7 @@ func main() {
 	userGroup.GET("", authHandler.ListUsers)
 	userGroup.POST("", authHandler.CreateUser)
 	userGroup.PUT("/:id", authHandler.UpdateUser)
+	userGroup.POST("/:id/mcp-key/rotate", authHandler.RotateUserMCPKey)
 	userGroup.DELETE("/:id", authHandler.DeleteUser)
 
 	dbGroup := api.Group("/db", middleware.AuthMiddleware())

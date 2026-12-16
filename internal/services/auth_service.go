@@ -75,7 +75,7 @@ func (s *AuthService) CreateUser(username, password, email, role string) (*model
 		Email:    email,
 		Role:     role,
 		Status:   1,
-		MCPKey:   mcpKey,
+		MCPKey:   utils.HashMCPKey(mcpKey),
 	}
 
 	if err := s.db.Create(&user).Error; err != nil {
@@ -166,62 +166,33 @@ func (s *AuthService) ListUsers(page, pageSize int) ([]models.User, int64, error
 	if err := s.db.Offset(offset).Limit(pageSize).Find(&users).Error; err != nil {
 		return nil, 0, err
 	}
-	for i := range users {
-		if err := s.ensureMCPKey(&users[i]); err != nil {
-			return nil, 0, err
-		}
-	}
 
 	return users, total, nil
 }
 
-func (s *AuthService) ensureMCPKey(user *models.User) error {
-	if user == nil || user.MCPKey != "" {
-		return nil
-	}
+func (s *AuthService) RotateMCPKey(id uint) (string, error) {
 	key, err := utils.NewMCPKey()
 	if err != nil {
-		return err
+		return "", err
 	}
-	result := s.db.Model(&models.User{}).Where("id = ? AND (mcp_key = '' OR mcp_key IS NULL)", user.ID).Update("mcp_key", key)
+	result := s.db.Model(&models.User{}).Where("id = ?", id).Update("mcp_key", utils.HashMCPKey(key))
 	if result.Error != nil {
-		return result.Error
+		return "", result.Error
 	}
 	if result.RowsAffected == 0 {
-		var current models.User
-		if err := s.db.Select("mcp_key").First(&current, user.ID).Error; err != nil {
-			return err
-		}
-		if current.MCPKey == "" {
-			return errors.New("生成 MCP 密钥失败")
-		}
-		user.MCPKey = current.MCPKey
-		return nil
+		return "", errors.New("用户不存在")
 	}
-	user.MCPKey = key
-	return nil
+	return key, nil
 }
 
 // GetUserByMCPKey 按访问密钥取启用中的用户。密钥无效和用户禁用返回同一个错误。
 func (s *AuthService) GetUserByMCPKey(key string) (*models.User, error) {
-	if !validMCPKey(key) {
+	if !utils.IsMCPKeyFormat(key) {
 		return nil, errors.New("访问密钥无效")
 	}
 	var user models.User
-	if err := s.db.Where("mcp_key = ? AND status = ?", key, 1).First(&user).Error; err != nil {
+	if err := s.db.Where("mcp_key = ? AND status = ?", utils.HashMCPKey(key), 1).First(&user).Error; err != nil {
 		return nil, errors.New("访问密钥无效")
 	}
 	return &user, nil
-}
-
-func validMCPKey(key string) bool {
-	if len(key) != 32 {
-		return false
-	}
-	for _, c := range key {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
 }

@@ -178,6 +178,10 @@ func (h *SyncHandler) UpdateTask(c *gin.Context) {
 		return
 	}
 	running := currentTask.RuntimeStatus == "initializing" || currentTask.RuntimeStatus == "catching_up" || currentTask.RuntimeStatus == "cdc_running"
+	if currentTask.RepairStatus == "comparing" || currentTask.RepairStatus == "repairing" {
+		utils.BadRequest(c, "数据修复任务执行中，不能修改任务配置")
+		return
+	}
 
 	var req UpdateTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -287,6 +291,10 @@ func (h *SyncHandler) DeleteTask(c *gin.Context) {
 	}
 	if isTaskRunning(task.RuntimeStatus) {
 		utils.BadRequest(c, "任务运行中不能删除，请先暂停或等待任务停止")
+		return
+	}
+	if task.RepairStatus == "comparing" || task.RepairStatus == "repairing" {
+		utils.BadRequest(c, "数据修复任务执行中，不能删除任务")
 		return
 	}
 

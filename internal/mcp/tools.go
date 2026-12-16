@@ -44,7 +44,7 @@ func toolDefinitions(includeWrite bool) []map[string]any {
 		toolDef("list_repair_jobs", "查看任务的数据修复记录，包括时间段对比和补数进度。", map[string]any{
 			"task_id": map[string]any{"type": "integer", "description": "任务 ID"},
 		}, []string{"task_id"}, true),
-		toolDef("list_repair_diffs", "查看某次对比或补数的差异明细。", map[string]any{
+		toolDef("list_repair_diffs", "查看某次对比或补数的差异明细；较长字段值会截断。", map[string]any{
 			"job_id":    map[string]any{"type": "integer", "description": "修复记录 ID"},
 			"page":      map[string]any{"type": "integer", "description": "页码，从 1 开始"},
 			"page_size": map[string]any{"type": "integer", "description": "每页条数，最大 20"},
@@ -65,10 +65,10 @@ func toolDefinitions(includeWrite bool) []map[string]any {
 			"password": map[string]any{"type": "string", "description": "密码"},
 			"charset":  map[string]any{"type": "string", "description": "字符集，默认 utf8mb4"},
 		}, []string{"name", "type", "usage", "host", "port", "database", "username", "password"}, false),
-		toolDef("repair_time_range", "按时间段把目标缺少的行补回去。先对比再写入，默认只补目标没有的行。include_mismatches 为 true 时同时覆盖字段不一致的行。实时同步如果正在运行会暂停，补完后不会自动重新开始。", map[string]any{
+		toolDef("repair_time_range", "按时间段把目标缺少的行补回去。先对比再写入，默认只补目标没有的行。include_mismatches 为 true 时同时覆盖字段不一致的行。实时同步如果正在运行会先暂停，补数结束后自动恢复。", map[string]any{
 			"task_id": map[string]any{"type": "integer", "description": "任务 ID"},
-			"from":    map[string]any{"type": "string", "description": "开始时间，如 2026-12-15 13:13:00"},
-			"to":      map[string]any{"type": "string", "description": "结束时间，如 2026-12-16 13:40:00"},
+			"from":    map[string]any{"type": "string", "description": "开始时间，建议 RFC3339 带时区，如 2026-12-15T13:13:00+08:00"},
+			"to":      map[string]any{"type": "string", "description": "结束时间，建议 RFC3339 带时区，如 2026-12-16T13:40:00+08:00"},
 			"tables": map[string]any{
 				"type":        "array",
 				"description": "要补的表和时间字段",
@@ -83,7 +83,7 @@ func toolDefinitions(includeWrite bool) []map[string]any {
 			},
 			"include_mismatches": map[string]any{"type": "boolean", "description": "是否同时覆盖字段不一致的行，默认 false"},
 		}, []string{"task_id", "from", "to", "tables"}, false),
-		toolDef("create_task", "创建同步任务的初始版本。创建后任务停用并待校验，不会自动同步。默认同名列对应，可用 field_mapping 改名。预警、批大小和并发使用系统默认，需要这些时再到页面补。cdc 与 full_cdc 固定手动调度。truncate_before_sync 默认 true，表示将来启用后的全量阶段会清空目标表。", map[string]any{
+		toolDef("create_task", "创建同步任务的初始版本。创建后任务停用并待校验，不会自动同步。默认同名列对应，可用 field_mapping 改名。预警、批大小和并发使用系统默认，需要这些时再到页面补。cdc 与 full_cdc 固定手动调度。truncate_before_sync 默认 false；只有显式传 true 时，将来启用后的全量阶段才会清空目标表。", map[string]any{
 			"name":                 map[string]any{"type": "string", "description": "任务名称"},
 			"source_db":            map[string]any{"type": "string", "description": "源连接名称"},
 			"target_db":            map[string]any{"type": "string", "description": "目标连接名称"},
@@ -91,7 +91,7 @@ func toolDefinitions(includeWrite bool) []map[string]any {
 			"schedule_type":        map[string]any{"type": "string", "enum": []string{"manual", "interval", "cron"}, "description": "full 必填。cdc 和 full_cdc 会改成 manual"},
 			"interval_minutes":     map[string]any{"type": "integer", "description": "schedule_type=interval 时必填，至少 1"},
 			"cron_expression":      map[string]any{"type": "string", "description": "schedule_type=cron 时必填，5 段 Cron"},
-			"truncate_before_sync": map[string]any{"type": "boolean", "description": "将来全量是否先清空目标表，默认 true"},
+			"truncate_before_sync": map[string]any{"type": "boolean", "description": "将来全量是否先清空目标表，默认 false"},
 			"tables": map[string]any{
 				"type":        "array",
 				"description": "至少一张表",
@@ -117,11 +117,16 @@ func toolDef(name, description string, properties map[string]any, required []str
 	if len(required) > 0 {
 		schema["required"] = required
 	}
+	annotations := map[string]any{"readOnlyHint": readOnly}
+	if !readOnly {
+		annotations["destructiveHint"] = true
+		annotations["openWorldHint"] = true
+	}
 	return map[string]any{
 		"name":        name,
 		"description": description,
 		"inputSchema": schema,
-		"annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": false},
+		"annotations": annotations,
 	}
 }
 
@@ -327,8 +332,8 @@ func (s *Server) listRepairDiffs(args map[string]any) (any, error) {
 			fields = append(fields, map[string]any{
 				"source_field": field.SourceField,
 				"target_field": field.TargetField,
-				"source_value": field.SourceValue,
-				"target_value": field.TargetValue,
+				"source_value": mcpDiffValue(field.SourceValue),
+				"target_value": mcpDiffValue(field.TargetValue),
 			})
 		}
 		items = append(items, map[string]any{
@@ -389,7 +394,7 @@ func (s *Server) repairTimeRange(args map[string]any) (any, error) {
 		"from":               from.Format(time.RFC3339),
 		"to":                 to.Format(time.RFC3339),
 		"include_mismatches": includeMismatches,
-		"message":            "已开始按时间段补数。先对比，再写入目标缺少的行。实时同步如果正在运行会暂停，补完后不会自动重新开始。请用 list_repair_jobs 查看进度。",
+		"message":            "已开始按时间段补数。先对比，再写入目标缺少的行。实时同步如果正在运行会暂停，补数结束后会自动恢复。请用 list_repair_jobs 查看进度。",
 	}, nil
 }
 
@@ -568,7 +573,7 @@ func buildCreateTask(userID uint, args map[string]any) (*models.SyncTask, []mode
 	if err != nil {
 		return nil, nil, "", err
 	}
-	truncate := true
+	truncate := false
 	if value, ok := boolArg(args, "truncate_before_sync"); ok {
 		truncate = value
 	}
@@ -840,6 +845,13 @@ var dsnSecret = regexp.MustCompile(`:[^:@/\s]+@`)
 
 func redactSecrets(message string) string {
 	return dsnSecret.ReplaceAllString(message, ":***@")
+}
+
+func mcpDiffValue(value any) any {
+	if text, ok := value.(string); ok {
+		return clip(text, 500)
+	}
+	return value
 }
 
 func clip(value string, limit int) string {

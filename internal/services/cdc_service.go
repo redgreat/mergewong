@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ import (
 	"github.com/redgreat/mergewong/internal/models"
 	"gorm.io/gorm"
 )
+
+var binlogFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 type cdcOperation struct {
 	kind    string
@@ -133,6 +136,9 @@ func (m *CDCManager) StartTask(taskID uint) error {
 	if task.SyncType != "cdc" && task.SyncType != "full_cdc" {
 		return fmt.Errorf("该任务不是 Binlog CDC 任务")
 	}
+	if task.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复写入中，不能启动同步")
+	}
 	sourceDB, err := database.GetManager().GetConnection(task.SourceDB)
 	if err != nil {
 		return err
@@ -143,21 +149,21 @@ func (m *CDCManager) StartTask(taskID uint) error {
 		}
 	}
 	m.StopTask(taskID)
-	// 启动前检查 binlog 位点是否仍然有效，无效则自动重置
+	releaseLock, err := acquireTaskRunLock(taskID)
+	if err != nil {
+		return fmt.Errorf("任务正在执行或数据修复写入中，不能启动 CDC")
+	}
+	started := false
+	defer func() {
+		if !started {
+			releaseLock()
+		}
+	}()
+	// 启动前检查 binlog 位点是否仍然有效，失效时必须人工处理，不能跳过中间变更
 	checkpoint := task.CDCCheckpoint
 	if checkpoint != nil && checkpoint.BinlogFile != "" && checkpoint.SnapshotCompleted {
 		if err := m.ensureBinlogPositionValid(task, checkpoint); err != nil {
-			// 如果位点无效，自动重置到当前位点继续
-			log.Printf("CDC 任务 %d 检查点位点 %s:%d 无效，自动重置到当前位点", taskID, checkpoint.BinlogFile, checkpoint.BinlogPosition)
-			file, pos, posErr := currentMySQLPosition(task.SourceDB)
-			if posErr == nil {
-				checkpoint.BinlogFile = file
-				checkpoint.BinlogPosition = pos
-				_ = m.service.systemDB.Model(checkpoint).Updates(map[string]interface{}{"binlog_file": file, "binlog_position": pos, "last_event_at": nil}).Error
-				m.service.RecordTaskEvent(task, "checkpoint_reset", "cdc", "running",
-					"Binlog 位点被清理，已自动从当前位点恢复",
-					fmt.Sprintf("原 %s:%d → 新 %s:%d", checkpoint.BinlogFile, checkpoint.BinlogPosition, file, pos), 0, 0)
-			}
+			return fmt.Errorf("CDC 检查点 %s:%d 已不可读，继续启动会跳过中间变更。请检查 Binlog 保留期，重新初始化或完成数据修复后人工指定位点: %w", checkpoint.BinlogFile, checkpoint.BinlogPosition, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -167,15 +173,17 @@ func (m *CDCManager) StartTask(taskID uint) error {
 	done := make(chan struct{})
 	m.workers[taskID] = cdcWorker{id: workerID, cancel: cancel, done: done}
 	m.mu.Unlock()
+	started = true
 	go func() {
+		defer releaseLock()
 		defer close(done)
 		err := m.run(ctx, task)
 		if err != nil && ctx.Err() == nil {
+			if strings.Contains(err.Error(), "Could not find first log file name in binary log index file") {
+				err = fmt.Errorf("Binlog 文件已被清理，继续消费会跳过中间变更；请重新初始化或完成数据修复后人工指定位点: %w", err)
+			}
 			log.Printf("CDC 任务 %d 停止: %v", taskID, err)
 			m.service.recordCDCFailure(task, err)
-			if strings.Contains(err.Error(), "Could not find first log file name in binary log index file") {
-				go m.autoRecoverFromBinlogPurge(taskID)
-			}
 		} else {
 			m.service.recordCDCStopped(task)
 		}
@@ -207,43 +215,21 @@ func (m *CDCManager) StopTask(taskID uint) {
 }
 
 func (m *CDCManager) ensureBinlogPositionValid(task *models.SyncTask, checkpoint *models.SyncCDCCheckpoint) error {
+	if !binlogFilePattern.MatchString(checkpoint.BinlogFile) {
+		return fmt.Errorf("Binlog 文件名 %q 不合法", checkpoint.BinlogFile)
+	}
 	sourceDB, err := database.GetManager().GetConnection(task.SourceDB)
 	if err != nil {
 		return err
 	}
 	// 用 SHOW BINLOG EVENTS 探测位点是否可读，这是最直接的方式
 	// 如果 binlog 文件已被清理，MySQL 会返回错误
-	var dummy struct{}
-	return sourceDB.Raw("SHOW BINLOG EVENTS IN '" + checkpoint.BinlogFile + "' FROM " + fmt.Sprint(checkpoint.BinlogPosition) + " LIMIT 1").Scan(&dummy).Error
-}
-
-func (m *CDCManager) autoRecoverFromBinlogPurge(taskID uint) {
-	time.Sleep(3 * time.Second)
-	task, err := m.service.GetTask(taskID)
+	rows, err := sourceDB.Raw("SHOW BINLOG EVENTS IN '" + checkpoint.BinlogFile + "' FROM " + fmt.Sprint(checkpoint.BinlogPosition) + " LIMIT 1").Rows()
 	if err != nil {
-		log.Printf("CDC 任务 %d 自动恢复失败(获取任务): %v", taskID, err)
-		return
+		return err
 	}
-	file, pos, err := currentMySQLPosition(task.SourceDB)
-	if err != nil {
-		log.Printf("CDC 任务 %d 自动恢复失败(获取位点): %v", taskID, err)
-		return
-	}
-	if err := m.service.systemDB.Model(&models.SyncCDCCheckpoint{}).
-		Where("task_id = ?", taskID).
-		Updates(map[string]interface{}{
-			"binlog_file":        file,
-			"binlog_position":    pos,
-			"snapshot_completed": true,
-		}).Error; err != nil {
-		log.Printf("CDC 任务 %d 自动恢复失败(更新检查点): %v", taskID, err)
-		return
-	}
-	log.Printf("CDC 任务 %d checkpoint 已重置到当前位点 %s:%d，重新启动", taskID, file, pos)
-	m.service.RecordTaskEvent(task, "cdc_auto_recover", "cdc", "running", "Binlog 被清理，自动从当前位点恢复", fmt.Sprintf("新位点 %s:%d", file, pos), 0, 0)
-	if err := m.StartTask(taskID); err != nil {
-		log.Printf("CDC 任务 %d 自动恢复失败(重启): %v", taskID, err)
-	}
+	defer rows.Close()
+	return rows.Err()
 }
 
 func (m *CDCManager) IsRunning(taskID uint) bool {

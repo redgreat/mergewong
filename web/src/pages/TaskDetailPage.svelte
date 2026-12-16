@@ -636,7 +636,7 @@
       <div class="confirm-compare-body">
         <h3>确认全量对比</h3>
         <p>将对所有同步表逐行比对源端和目标端数据。</p>
-        <p class="confirm-compare-warn">表数据量大时可能耗时较长，且会暂停正在运行的 CDC 同步任务。</p>
+        <p class="confirm-compare-warn">表数据量大时可能耗时较长；对比只读不写，但同步中的数据可能继续变化。</p>
       </div>
       <div class="confirm-compare-footer">
         <button class="ghost" on:click={() => { showFullCompareConfirm = false; }}>取消</button>
@@ -652,7 +652,7 @@
     <div class="modal time-compare-modal">
       <div class="modal-header">
         <div><h3>按时间段补数</h3>
-        <p>按所选时间写入目标缺少的行。结束时间按你填写的时刻，不再自动改到当天结束。实时同步若在运行会先暂停，补完后不会自动重新开始。</p></div>
+        <p>按所选时间写入目标缺少的行。结束时间按你填写的时刻，不再自动改到当天结束。实时同步若在运行会先暂停，补数结束后自动恢复。</p></div>
         <button class="ghost icon" on:click={() => { showTimeCompareModal = false; }}><X size={17} /></button>
       </div>
       <div class="time-range-inputs">

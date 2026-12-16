@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -114,6 +115,21 @@ func acquireTaskRunLock(taskID uint) (func(), error) {
 		return nil, ErrTaskAlreadyRunning
 	}
 	return lock.Unlock, nil
+}
+
+func acquireTaskRunLockWait(ctx context.Context, taskID uint) (func(), error) {
+	value, _ := taskRunLocks.LoadOrStore(taskID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	for {
+		if lock.TryLock() {
+			return lock.Unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // isFullSnapshotTask 判断任务是否为按轮次重复执行的全量任务。

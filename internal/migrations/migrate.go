@@ -199,20 +199,43 @@ func (m *Migrator) initializeData(db *gorm.DB) error {
 
 func (m *Migrator) ensureUserMCPKeys(db *gorm.DB) error {
 	var users []models.User
-	if err := db.Unscoped().Where("mcp_key = ? OR mcp_key IS NULL", "").Find(&users).Error; err != nil {
+	if err := db.Unscoped().Select("id", "mcp_key").Find(&users).Error; err != nil {
 		return err
 	}
+	generated := 0
+	hashed := 0
 	for _, user := range users {
-		key, err := utils.NewMCPKey()
-		if err != nil {
-			return err
+		stored := user.MCPKey
+		next := stored
+		if stored == "" {
+			key, err := utils.NewMCPKey()
+			if err != nil {
+				return err
+			}
+			next = utils.HashMCPKey(key)
+			generated++
+		} else if utils.IsMCPKeyFormat(stored) {
+			next = utils.HashMCPKey(stored)
+			hashed++
+		} else if len(stored) != 64 {
+			key, err := utils.NewMCPKey()
+			if err != nil {
+				return err
+			}
+			next = utils.HashMCPKey(key)
+			generated++
 		}
-		if err := db.Unscoped().Model(&models.User{}).Where("id = ?", user.ID).Update("mcp_key", key).Error; err != nil {
-			return err
+		if next != stored {
+			if err := db.Unscoped().Model(&models.User{}).Where("id = ?", user.ID).Update("mcp_key", next).Error; err != nil {
+				return err
+			}
 		}
 	}
-	if len(users) > 0 {
-		log.Printf("  - 已为 %d 个用户生成 MCP 密钥", len(users))
+	if generated > 0 {
+		log.Printf("  - 已为 %d 个用户生成 MCP 密钥", generated)
+	}
+	if hashed > 0 {
+		log.Printf("  - 已将 %d 个 MCP 密钥迁移为哈希存储；已分发的密钥仍可继续使用", hashed)
 	}
 	switch db.Dialector.Name() {
 	case "mysql":
@@ -224,6 +247,8 @@ func (m *Migrator) ensureUserMCPKeys(db *gorm.DB) error {
 			return db.Exec("CREATE UNIQUE INDEX idx_users_mcp_key ON users (mcp_key)").Error
 		}
 		return nil
+	case "sqlserver":
+		return db.Exec("IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'idx_users_mcp_key' AND object_id = OBJECT_ID('users')) CREATE UNIQUE INDEX idx_users_mcp_key ON users (mcp_key)").Error
 	default:
 		return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_mcp_key ON users (mcp_key)").Error
 	}
@@ -262,7 +287,7 @@ func (m *Migrator) initAdminUser(db *gorm.DB) error {
 		Email:    "admin@apiwong.com",
 		Role:     "admin",
 		Status:   1,
-		MCPKey:   mcpKey,
+		MCPKey:   utils.HashMCPKey(mcpKey),
 	}
 
 	if err := db.Create(&admin).Error; err != nil {

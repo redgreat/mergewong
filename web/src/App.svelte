@@ -254,6 +254,10 @@
     catch (error) { setMessage(error.message, "error"); }
   }
 
+  async function rotateMcpKey(user) {
+    return await request(`/api/users/${user.id}/mcp-key/rotate`, { method: "POST", token });
+  }
+
   function openPasswordModal() {
     passwordForm = { current_password: "", new_password: "", confirm_password: "" };
     showPasswordModal = true;
@@ -803,6 +807,7 @@
         onDelete={deleteUser}
         onRefresh={loadUsers}
         onNotify={setMessage}
+        onRotateMcp={rotateMcpKey}
       />
     {/if}
 

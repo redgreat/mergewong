@@ -13,12 +13,18 @@ type Config struct {
 	JWT       JWTConfig                 `mapstructure:"jwt"`
 	Databases map[string]DatabaseConfig `mapstructure:"databases"`
 	Log       LogConfig                 `mapstructure:"log"`
+	MCP       MCPConfig                 `mapstructure:"mcp"`
 }
 
 // ServerConfig 服务器配置
 type ServerConfig struct {
 	Port string `mapstructure:"port"`
 	Mode string `mapstructure:"mode"` // debug, release, test
+}
+
+type MCPConfig struct {
+	Enabled        bool     `mapstructure:"enabled"`
+	AllowedOrigins []string `mapstructure:"allowed_origins"`
 }
 
 // JWTConfig JWT 配置
@@ -47,6 +53,7 @@ type LogConfig struct {
 }
 
 var AppConfig *Config
+var Version = "dev"
 
 // LoadConfig 加载配置文件
 func LoadConfig(configPath string) error {
