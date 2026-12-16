@@ -184,7 +184,10 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 
 /* ─── 主内容区 + 顶栏 ─── */
 .content { flex: 1; min-width: 0; padding: 0 0 40px; }
-.page-body { padding: 0 32px; }
+.page-body { display: flex; flex-direction: column; min-height: calc(100vh - 132px); padding: 0 32px; }
+/* 单面板列表页：面板撑满剩余视口高度，翻页器固定在底部 */
+.page-body > .workspace-panel:has(> .table-scroll) { flex: 1 1 auto; display: flex; flex-direction: column; }
+.workspace-panel > .table-scroll { flex: 1 1 auto; min-height: 120px; }
 .topbar {
   position: sticky;
   top: 0;
@@ -287,7 +290,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
 /* ─── 数据表格 ─── */
 .table-scroll { overflow-x: auto; scrollbar-width: thin; }
 .data-table { width: 100%; border-collapse: collapse; }
-.data-table th, .data-table td { height: 52px; padding: 0 18px; border-bottom: 1px solid var(--border-soft); text-align: left; font-size: 13px; font-variant-numeric: tabular-nums; }
+.data-table th, .data-table td { height: 56px; padding: 0 18px; border-bottom: 1px solid var(--border-soft); text-align: left; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .data-table th { height: 44px; color: var(--text-muted); background: var(--surface-subtle); font-weight: 650; font-size: 12px; letter-spacing: .01em; }
 .data-table tbody tr { transition: background .12s ease; }
 .data-table tbody tr:not(.empty-row):hover { background: var(--primary-soft); }
