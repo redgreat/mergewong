@@ -217,7 +217,7 @@ func (s *RepairService) createJobExclusive(taskID uint, job *models.SyncRepairJo
 	}
 	if job.JobType == "repair" {
 		var onboarding int64
-		if err := s.systemDB.Model(&models.SyncTaskTable{}).Where("task_id = ? AND sync_state IN ?", taskID, []string{"initializing", "catching_up"}).Count(&onboarding).Error; err != nil {
+		if err := s.systemDB.Model(&models.SyncTaskTable{}).Where("task_id = ? AND COALESCE(onboarding_file, '') != '' AND sync_state IN ?", taskID, []string{"initializing", "catching_up"}).Count(&onboarding).Error; err != nil {
 			return err
 		}
 		if onboarding > 0 {
@@ -550,7 +550,7 @@ func (s *RepairService) repairJob(ctx context.Context, job *models.SyncRepairJob
 
 func tableOnboardingInProgress(syncSvc *SyncService, taskID uint) bool {
 	var count int64
-	if err := syncSvc.systemDB.Model(&models.SyncTaskTable{}).Where("task_id = ? AND sync_state IN ?", taskID, []string{"initializing", "catching_up"}).Count(&count).Error; err != nil {
+	if err := syncSvc.systemDB.Model(&models.SyncTaskTable{}).Where("task_id = ? AND COALESCE(onboarding_file, '') != '' AND sync_state IN ?", taskID, []string{"initializing", "catching_up"}).Count(&count).Error; err != nil {
 		return true
 	}
 	return count > 0
