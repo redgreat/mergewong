@@ -15,14 +15,18 @@
   export let onNotify = () => {};
   export let onRotateMcp = async () => null;
 
+  let mcpConfirmUser = null;
+
   function mcpEndpoint() {
     const apiBase = import.meta.env.VITE_API_BASE;
     if (apiBase) return new URL("/mcp", apiBase).toString();
     return `${window.location.origin}/mcp`;
   }
 
-  async function copyMcp(user) {
-    if (!window.confirm(`将重置 ${user.username} 的 MCP 密钥并复制新配置，旧密钥会立即失效。请确认服务端已启用 mcp.enabled。继续吗？`)) return;
+  async function confirmRotateMcp() {
+    const user = mcpConfirmUser;
+    mcpConfirmUser = null;
+    if (!user) return;
     let rotated;
     try {
       rotated = await onRotateMcp(user);
@@ -86,7 +90,7 @@
           <td>{new Date(user.created_at).toLocaleString()}</td>
           <td class="row-actions">
             <button class="ghost" on:click={() => onEdit(user)}>编辑</button>
-            <button class="ghost" title="重置该用户的 MCP 密钥并复制接入配置" on:click={() => copyMcp(user)}>重置/复制 MCP</button>
+            <button class="ghost" title="重置该用户的 MCP 密钥并复制接入配置" on:click={() => (mcpConfirmUser = user)}>重置/复制 MCP</button>
             <button class="danger" disabled={user.id === currentUserId} on:click={() => onDelete(user)}>删除</button>
           </td>
         </tr>
@@ -102,3 +106,21 @@
     <button class="ghost" disabled={userPage >= Math.ceil(userTotal / userPageSize)} on:click={onNext}>下一页</button>
   </div>
 </section>
+
+<svelte:window on:keydown={(event) => event.key === "Escape" && mcpConfirmUser && (mcpConfirmUser = null)} />
+{#if mcpConfirmUser}
+  <div class="modal-layer">
+    <button class="modal-backdrop" type="button" aria-label="关闭" on:click={() => (mcpConfirmUser = null)}></button>
+    <div class="modal confirm-modal confirm-compare-modal" role="dialog" aria-modal="true">
+      <div class="confirm-compare-body">
+        <h3>重置 MCP 密钥</h3>
+        <p>将为 <strong>{mcpConfirmUser.username}</strong> 重置 MCP 密钥，并自动复制新的接入配置到剪贴板。</p>
+        <p class="confirm-compare-warn">重置后旧密钥立即失效，使用旧密钥的客户端需要更新配置。请确认服务端已启用 mcp.enabled。</p>
+      </div>
+      <div class="confirm-compare-footer">
+        <button class="ghost" on:click={() => (mcpConfirmUser = null)}>取消</button>
+        <button class="primary" on:click={confirmRotateMcp}>重置并复制配置</button>
+      </div>
+    </div>
+  </div>
+{/if}
