@@ -54,15 +54,21 @@ func currentSnapshotTuning(task *models.SyncTask) snapshotTuning {
 	if snapshot, err := systemMemory(); err == nil {
 		memoryTotal = snapshot.Total
 	}
+	// 同步是 IO 密集型负载，瓶颈在两端数据库而非本机 CPU，
+	// 除真正的小机器外都应保持多表并发与表内分片并行。
 	switch {
-	case cpuCount <= 4 || (memoryTotal > 0 && memoryTotal <= 8*1024*1024*1024):
+	case cpuCount <= 2 || (memoryTotal > 0 && memoryTotal <= 4*1024*1024*1024):
 		tuning.batchSize = 1000
 		tuning.tableWorkers = 1
-		tuning.shardWorkers = 1
-	case cpuCount <= 8 || (memoryTotal > 0 && memoryTotal <= 16*1024*1024*1024):
+		tuning.shardWorkers = 2
+	case cpuCount <= 4 || (memoryTotal > 0 && memoryTotal <= 8*1024*1024*1024):
 		tuning.batchSize = 2000
 		tuning.tableWorkers = 2
 		tuning.shardWorkers = 2
+	case cpuCount <= 8 || (memoryTotal > 0 && memoryTotal <= 16*1024*1024*1024):
+		tuning.batchSize = 2000
+		tuning.tableWorkers = 4
+		tuning.shardWorkers = 4
 	}
 	tuning.batchSize = envPositiveInt("MERGEWONG_SYNC_BATCH_SIZE", tuning.batchSize)
 	tuning.tableWorkers = envPositiveInt("MERGEWONG_SNAPSHOT_TABLE_WORKERS", tuning.tableWorkers)

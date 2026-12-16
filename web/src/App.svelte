@@ -34,6 +34,7 @@
   let showAlertModal = false;
   let showReinitConfirm = false;
   let pendingReinitTask = null;
+  let confirmState = null;
   $: isAdmin = currentUser.role === "admin";
 
   let loginForm = {
@@ -248,8 +249,11 @@
     } catch (error) { setMessage(error.message, "error"); }
   }
 
-  async function deleteUser(user) {
-    if (!window.confirm(`确认删除用户 ${user.username} 吗？`)) return;
+  function deleteUser(user) {
+    confirmState = { title: "删除用户", message: `确认删除用户“${user.username}”吗？删除后该用户将无法登录。`, confirmText: "确认删除", action: () => doDeleteUser(user) };
+  }
+
+  async function doDeleteUser(user) {
     try { await request(`/api/users/${user.id}`, { method: "DELETE", token }); setMessage("用户已删除", "info"); await loadUsers(); }
     catch (error) { setMessage(error.message, "error"); }
   }
@@ -395,11 +399,11 @@
     }
   }
 
-  async function deleteConnection(connection) {
-    const confirmed = window.confirm(`确认删除连接 ${connection.name} 吗？`);
-    if (!confirmed) {
-      return;
-    }
+  function deleteConnection(connection) {
+    confirmState = { title: "删除连接", message: `确认删除连接“${connection.name}”吗？使用该连接的同步任务将无法正常执行。`, confirmText: "确认删除", action: () => doDeleteConnection(connection) };
+  }
+
+  async function doDeleteConnection(connection) {
     try {
       await request(`/api/db/connections/${connection.id}`, {
         method: "DELETE",
@@ -681,8 +685,11 @@
     catch (error) { setMessage(error.message, "error"); }
   }
 
-  async function deleteAlert(channel) {
-    if (!window.confirm(`确认删除预警发送群 ${channel.name} 吗？`)) return;
+  function deleteAlert(channel) {
+    confirmState = { title: "删除预警发送群", message: `确认删除预警发送群“${channel.name}”吗？关联任务的预警通知将无法送达。`, confirmText: "确认删除", action: () => doDeleteAlert(channel) };
+  }
+
+  async function doDeleteAlert(channel) {
     try { await request(`/api/alerts/channels/${channel.id}`, { method: "DELETE", token }); setMessage("预警发送群已删除", "info"); await Promise.all([loadAlertChannels(), loadTaskAlertChannels()]); }
     catch (error) { setMessage(error.message, "error"); }
   }
@@ -840,12 +847,12 @@
 {#if showReinitConfirm}
   <div class="modal-layer">
     <button class="modal-backdrop" aria-label="关闭" on:click={() => { showReinitConfirm = false; pendingReinitTask = null; }}></button>
-    <div class="modal confirm-modal">
-      <div class="modal-header">
+    <div class="modal confirm-modal confirm-compare-modal">
+      <div class="confirm-compare-body">
         <h3>确认重新初始化</h3>
         <p>修改同步表后需要重新执行全量初始化，已有的 CDC 检查点将被重置。确定继续？</p>
       </div>
-      <div class="modal-actions">
+      <div class="confirm-compare-footer">
         <button class="ghost" on:click={() => { showReinitConfirm = false; pendingReinitTask = null; }}>取消</button>
         <button class="primary" on:click={async () => {
           showReinitConfirm = false;
@@ -853,6 +860,22 @@
           pendingReinitTask = null;
           await saveTask(true);
         }}>确定重新初始化</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if confirmState}
+  <div class="modal-layer">
+    <button class="modal-backdrop" aria-label="关闭" on:click={() => (confirmState = null)}></button>
+    <div class="modal confirm-modal confirm-compare-modal">
+      <div class="confirm-compare-body">
+        <h3>{confirmState.title}</h3>
+        <p>{confirmState.message}</p>
+      </div>
+      <div class="confirm-compare-footer">
+        <button class="ghost" on:click={() => (confirmState = null)}>取消</button>
+        <button class="danger" on:click={() => { const action = confirmState.action; confirmState = null; action(); }}>{confirmState.confirmText}</button>
       </div>
     </div>
   </div>

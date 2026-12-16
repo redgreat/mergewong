@@ -127,3 +127,37 @@ func TestFrozenSourceColumnsAllowsIgnoredSavedFieldToDisappear(t *testing.T) {
 		t.Fatalf("frozenSourceColumns = %#v, want Id only", got)
 	}
 }
+
+func TestSnapshotTuningTaskOverridesWin(t *testing.T) {
+	task := &models.SyncTask{SyncBatchSize: 1500, SnapshotTableWorkers: 3, SnapshotShardWorkers: 6}
+	tuning := currentSnapshotTuning(task)
+	if tuning.batchSize != 1500 || tuning.tableWorkers != 3 || tuning.shardWorkers != 6 {
+		t.Fatalf("任务级配置应优先于自动分层: %+v", tuning)
+	}
+}
+
+func TestSnapshotTuningAutoDefaultsParallel(t *testing.T) {
+	tuning := currentSnapshotTuning(&models.SyncTask{})
+	if tuning.batchSize < 1000 {
+		t.Fatalf("自动批大小不应低于 1000: %d", tuning.batchSize)
+	}
+	// 除 2C4G 以下的真正小机器外，自动模式必须保证多表并发和表内分片。
+	// 本测试运行环境（开发机/CI）不会小于该规格。
+	if tuning.tableWorkers < 2 || tuning.shardWorkers < 2 {
+		t.Fatalf("自动分层应启用并行初始化: %+v", tuning)
+	}
+}
+
+func TestSnapshotTuningEnvOverride(t *testing.T) {
+	t.Setenv("MERGEWONG_SYNC_BATCH_SIZE", "777")
+	t.Setenv("MERGEWONG_SNAPSHOT_TABLE_WORKERS", "5")
+	tuning := currentSnapshotTuning(&models.SyncTask{})
+	if tuning.batchSize != 777 || tuning.tableWorkers != 5 {
+		t.Fatalf("环境变量应覆盖自动分层: %+v", tuning)
+	}
+	// 任务级配置比环境变量更具体，应继续优先
+	task := &models.SyncTask{SyncBatchSize: 1500}
+	if got := currentSnapshotTuning(task).batchSize; got != 1500 {
+		t.Fatalf("任务级配置应优先于环境变量: %d", got)
+	}
+}

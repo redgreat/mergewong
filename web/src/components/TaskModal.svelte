@@ -402,7 +402,7 @@
 
           <div class="wizard-section-title alert-title">
             <h4>初始化资源策略</h4>
-            <div class="help-wrap"><button class="help-button" type="button" aria-label="查看初始化资源策略说明" on:click|stopPropagation={() => toggleHelp("tuning")}><CircleHelp size={16} /></button>{#if helpOpen === "tuning"}<div class="help-popover">填写 0 表示自动按服务器规格选择。4C8G 建议保持自动，或手动设置为批大小 1000、表并发 1、分片并发 1，减少 Docker 被打满的风险。</div>{/if}</div>
+            <div class="help-wrap"><button class="help-button" type="button" aria-label="查看初始化资源策略说明" on:click|stopPropagation={() => toggleHelp("tuning")}><CircleHelp size={16} /></button>{#if helpOpen === "tuning"}<div class="help-popover">填写 0 表示自动按服务器规格选择：8C16G 及以上自动为批大小 2000、表并发 4、分片 4；4C8G 为 2000/2/2；更小的机器自动降档。初始化是 IO 密集型，保持自动即可，资源紧张时再手动调低。</div>{/if}</div>
           </div>
           <div class="resource-summary">
             <div class="resource-card"><strong>{effectiveBatchSize || "自动"}</strong><span>单批读取/写入行数</span></div>
