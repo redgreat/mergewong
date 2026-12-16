@@ -86,7 +86,7 @@
 
   <section class="monitor-section">
     <div class="card-header compact"><div><h2>数据库连接池</h2></div></div>
-    <table class="data-table">
+    <div class="table-scroll"><table class="data-table">
       <thead><tr><th>连接</th><th>打开</th><th>使用中</th><th>空闲</th><th>最大打开</th><th>等待次数</th><th>等待耗时</th></tr></thead>
       <tbody>
         {#each metrics?.db_pools || [] as pool}
@@ -94,6 +94,6 @@
         {/each}
         {#if !metrics?.db_pools?.length}<tr class="empty-row"><td colspan="7">暂无连接池数据</td></tr>{/if}
       </tbody>
-    </table>
+    </table></div>
   </section>
 </section>

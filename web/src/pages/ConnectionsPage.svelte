@@ -20,9 +20,20 @@
 
   let menuConnId = null;
   function handleOutside(event) { if (!event.target.closest(".task-operation")) menuConnId = null; }
+  let menuStyle = "";
+  function toggleMenu(event, id) {
+    if (menuConnId === id) { menuConnId = null; return; }
+    const r = event.currentTarget.getBoundingClientRect();
+    const menuHeight = 150;
+    const openUp = r.bottom + menuHeight > window.innerHeight;
+    const top = openUp ? Math.max(8, r.top - menuHeight - 4) : r.bottom + 5;
+    menuStyle = `position:fixed;top:${Math.round(top)}px;left:${Math.round(r.right - 172)}px;right:auto;`;
+    menuConnId = id;
+  }
+  function closeMenuOnScroll() { menuConnId = null; }
 </script>
 
-<svelte:window on:click={handleOutside} />
+<svelte:window on:click={handleOutside} on:scroll|capture={closeMenuOnScroll} />
 
 <section class="workspace-panel">
   <div class="card-header">
@@ -33,7 +44,7 @@
       {#if canManage}<button on:click={onOpenNew}>新增连接</button>{/if}
     </div>
   </div>
-  <table class="data-table">
+  <div class="table-scroll"><table class="data-table">
     <thead>
       <tr>
         <th>名称</th>
@@ -56,12 +67,12 @@
           <td>{connection.username}</td>
           {#if canManage}<td>
             <div class="task-operation">
-              <button class="icon-button" aria-label={`操作 ${connection.name}`} on:click|stopPropagation={() => (menuConnId = menuConnId === connection.id ? null : connection.id)}>
+              <button class="icon-button" aria-label={`操作 ${connection.name}`} on:click|stopPropagation={(e) => toggleMenu(e, connection.id)}>
                 <EllipsisVertical size={17} />
               </button>
               {#if menuConnId === connection.id}
                 {@const inUse = isUsedByTask(connection)}
-                <div class="operation-menu">
+                <div class="operation-menu" style={menuStyle}>
                   <button disabled={inUse} title={inUse ? "该连接正被同步任务使用，不可编辑" : ""} on:click={() => { menuConnId = null; !inUse && onEdit(connection); }}>编辑</button>
                   <button on:click={() => { menuConnId = null; onTest(connection); }}>测试</button>
                   <button class="danger-text" disabled={inUse} title={inUse ? "该连接正被同步任务使用，不可删除" : ""} on:click={() => { menuConnId = null; !inUse && onDelete(connection); }}>删除</button>
@@ -75,7 +86,7 @@
         <tr class="empty-row"><td colspan={canManage ? 7 : 6}><div class="empty-state"><span class="empty-icon"><Database size={24} /></span><strong>还没有数据库连接</strong>{#if canManage}<button on:click={onOpenNew}>新增连接</button>{/if}</div></td></tr>
       {/if}
     </tbody>
-  </table>
+  </table></div>
   <div class="pager">
     <button class="ghost" disabled={connectionPage <= 1} on:click={onPrev}>上一页</button>
     <span>{connectionPage} / {Math.max(1, Math.ceil(connectionTotal / connectionPageSize))}</span>

@@ -87,7 +87,7 @@
       </div>
     </div>
   </div>
-  <table class="data-table">
+  <div class="table-scroll"><table class="data-table">
     <thead>
       <tr>
         <th>时间</th>
@@ -119,7 +119,7 @@
 			<tr class="empty-row"><td colspan="7"><div class="empty-state"><span class="empty-icon"><ScrollText size={24} /></span><strong>暂无同步日志</strong></div></td></tr>
       {/if}
     </tbody>
-  </table>
+  </table></div>
   <div class="pager">
     <button class="ghost" disabled={logPage <= 1} on:click={onPrev}>上一页</button>
     <span>{logPage} / {Math.max(1, Math.ceil(logTotal / logPageSize))}</span>

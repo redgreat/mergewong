@@ -10,7 +10,6 @@
 
   function navigate(v) {
     setView(v);
-    sidebarCollapsed = true;
   }
 </script>
 

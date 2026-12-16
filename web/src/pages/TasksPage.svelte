@@ -51,12 +51,23 @@
     finally { savingCheckpoint = false; }
   }
   function handleOutside(event) { if (!event.target.closest(".task-operation")) menuTaskId = null; }
+  let menuStyle = "";
+  function toggleMenu(event, id) {
+    if (menuTaskId === id) { menuTaskId = null; return; }
+    const r = event.currentTarget.getBoundingClientRect();
+    const menuHeight = 230;
+    const openUp = r.bottom + menuHeight > window.innerHeight;
+    const top = openUp ? Math.max(8, r.top - menuHeight - 4) : r.bottom + 5;
+    menuStyle = `position:fixed;top:${Math.round(top)}px;left:${Math.round(r.right - 172)}px;right:auto;`;
+    menuTaskId = id;
+  }
+  function closeMenuOnScroll() { menuTaskId = null; }
 </script>
 
-<svelte:window on:click={handleOutside} />
+<svelte:window on:click={handleOutside} on:scroll|capture={closeMenuOnScroll} />
 <section class="workspace-panel task-workspace">
   <div class="card-header"><div></div><div class="header-actions"><span class="record-count">共 {taskTotal} 个任务</span><button class="ghost icon-text" on:click={onRefresh}><RefreshCw size={15} />刷新</button>{#if canManage}<button on:click={onOpenNew}>新增任务</button>{/if}</div></div>
-  <table class="data-table task-monitor-table">
+  <div class="table-scroll"><table class="data-table task-monitor-table">
     <thead><tr><th>名称</th><th>源连接</th><th>目标连接</th><th>类型</th><th>状态</th><th>延迟 / 进度</th><th>同步速率</th><th>预警</th>{#if canManage}<th>操作</th>{/if}</tr></thead>
     <tbody>
       {#each tasks as task}
@@ -66,7 +77,7 @@
           <td>{task.sync_type === "full_cdc" ? "全量 + CDC" : task.sync_type === "cdc" ? "Binlog CDC" : "全量"}</td>
           <td><button class={`status-link ${statusClass(task)}`} class:clickable={task.runtime_status === "failed"} disabled={task.runtime_status !== "failed"} on:click={() => (detailTask = task)}>{#if task.runtime_status === "failed"}<CircleAlert size={14} />{/if}{statusText(task)}</button></td>
           <td>{#if task.sync_type === "full"}{((task.task_tables || []).reduce((s, t) => s + Number(t.snapshot_processed || 0), 0) / Math.max(1, (task.task_tables || []).reduce((s, t) => s + Number(t.snapshot_total || 0), 0)) * 100).toFixed(1)}%{:else}{delayText(task.delay_seconds)}{/if}</td><td>{speedText(task.rows_per_second)}</td><td>{task.alert_channel?.name || "-"}</td>
-          {#if canManage}<td><div class="task-operation"><button class="icon-button" aria-label={`操作 ${task.name}`} on:click|stopPropagation={() => (menuTaskId = menuTaskId === task.id ? null : task.id)}><EllipsisVertical size={17} /></button>{#if menuTaskId === task.id}<div class="operation-menu">
+          {#if canManage}<td><div class="task-operation"><button class="icon-button" aria-label={`操作 ${task.name}`} on:click|stopPropagation={(e) => toggleMenu(e, task.id)}><EllipsisVertical size={17} /></button>{#if menuTaskId === task.id}<div class="operation-menu" style={menuStyle}>
             {#if runningStates.includes(task.runtime_status)}<button on:click={() => { menuTaskId = null; onPause(task); }}>暂停</button>{:else}<button disabled={task.validation_status !== "passed"} on:click={() => { menuTaskId = null; onResume(task); }}>开始</button>{/if}
             {#if task.sync_type === "full"}<button disabled={runningStates.includes(task.runtime_status)} on:click={() => { menuTaskId = null; resetTask = task; }}>重置任务</button>{/if}
             <button on:click={() => { menuTaskId = null; onEdit(task); }}>修改同步对象</button>
@@ -78,7 +89,7 @@
       {/each}
       {#if tasks.length === 0}<tr class="empty-row"><td colspan={canManage ? 9 : 8}><div class="empty-state"><span class="empty-icon"><Workflow size={24} /></span><strong>还没有同步任务</strong></div></td></tr>{/if}
     </tbody>
-  </table>
+  </table></div>
   <div class="pager"><button class="ghost" disabled={taskPage <= 1} on:click={onPrev}>上一页</button><span>{taskPage} / {Math.max(1, Math.ceil(taskTotal / taskPageSize))}</span><button class="ghost" disabled={taskPage >= Math.ceil(taskTotal / taskPageSize)} on:click={onNext}>下一页</button></div>
 </section>
 

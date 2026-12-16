@@ -19,7 +19,7 @@
     <div></div>
     <div class="header-actions"><span class="record-count">共 {alertTotal} 个群组</span><button class="ghost icon-text" on:click={onRefresh}><RefreshCw size={15} />刷新</button>{#if canManage}<button on:click={onOpenNew}>新建群组</button>{/if}</div>
   </div>
-  <table class="data-table">
+  <div class="table-scroll"><table class="data-table">
     <thead><tr><th>发送群名称</th><th>发送方式</th><th>机器人 ID</th><th>状态</th>{#if canManage}<th>操作</th>{/if}</tr></thead>
     <tbody>
       {#each channels as channel}
@@ -31,6 +31,6 @@
       {/each}
       {#if channels.length === 0}<tr class="empty-row"><td colspan={canManage ? 5 : 4}><div class="empty-state"><span class="empty-icon"><BellRing size={24} /></span><strong>还没有预警发送群</strong><p>新增后，可在同步任务中选择失败预警的发送方。</p>{#if canManage}<button on:click={onOpenNew}>新增发送群</button>{/if}</div></td></tr>{/if}
     </tbody>
-  </table>
+  </table></div>
   <div class="pager"><button class="ghost" disabled={alertPage <= 1} on:click={onPrev}>上一页</button><span>{alertPage} / {Math.max(1, Math.ceil(alertTotal / alertPageSize))}</span><button class="ghost" disabled={alertPage >= Math.ceil(alertTotal / alertPageSize)} on:click={onNext}>下一页</button></div>
 </section>

@@ -74,7 +74,7 @@
       <button on:click={onOpenNew}>新增用户</button>
     </div>
   </div>
-  <table class="data-table">
+  <div class="table-scroll"><table class="data-table">
     <thead><tr><th>用户名</th><th>邮箱</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
     <tbody>
       {#each users as user}
@@ -95,7 +95,7 @@
         <tr class="empty-row"><td colspan="6"><div class="empty-state"><span class="empty-icon"><UsersRound size={24} /></span><strong>暂无用户</strong><button on:click={onOpenNew}>新增用户</button></div></td></tr>
       {/if}
     </tbody>
-  </table>
+  </table></div>
   <div class="pager">
     <button class="ghost" disabled={userPage <= 1} on:click={onPrev}>上一页</button>
     <span>{userPage} / {Math.max(1, Math.ceil(userTotal / userPageSize))}</span>

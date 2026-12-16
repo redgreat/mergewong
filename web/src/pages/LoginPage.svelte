@@ -93,10 +93,12 @@
     z-index: 1;
     width: min(400px, calc(100vw - 48px));
     padding: 42px 36px 30px;
-    background: var(--surface);
-    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
     border-radius: 18px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
     animation: cardIn .3s ease;
   }
 
@@ -118,6 +120,7 @@
     height: 42px;
     border-radius: 11px;
     background: var(--primary-soft);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 25%, transparent), 0 0 18px var(--primary-glow);
   }
 
   .login-title {
@@ -151,7 +154,7 @@
     min-height: 44px;
     padding-inline: 14px;
     border-radius: 10px;
-    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    background: color-mix(in srgb, var(--surface-subtle) 70%, transparent);
     transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
   }
 

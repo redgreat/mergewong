@@ -721,6 +721,7 @@
       {/if}
     {/key}
 
+    <div class="page-body">
     {#if view === "connections"}
       <ConnectionsPage
         canManage={isAdmin}
@@ -810,6 +811,7 @@
         onRotateMcp={rotateMcpKey}
       />
     {/if}
+    </div>
 
     <ConnectionModal
       open={showConnectionModal}
