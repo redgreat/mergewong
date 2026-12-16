@@ -1,0 +1,12 @@
+# 统一行尾：仓库与工作区均为 LF，避免 Windows 下 IDE 把行尾差异误报为修改
+* text=auto eol=lf
+
+# Windows 脚本需要 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制
+*.png binary
+*.ico binary
+*.exe binary
