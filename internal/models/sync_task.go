@@ -22,7 +22,12 @@ func (fm *FieldMapping) Scan(value interface{}) error {
 
 // Value 实现 driver.Valuer 接口
 func (fm FieldMapping) Value() (driver.Value, error) {
-	return json.Marshal(fm)
+	// 返回 string 而非 []byte：MySQL 8.x 的 JSON 列拒绝 binary 字符集的值
+	data, err := json.Marshal(fm)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
 }
 
 // StringList stores small JSON string arrays in metadata tables.
@@ -37,7 +42,12 @@ func (sl *StringList) Scan(value interface{}) error {
 }
 
 func (sl StringList) Value() (driver.Value, error) {
-	return json.Marshal(sl)
+	// 返回 string 而非 []byte：MySQL 8.x 的 JSON 列拒绝 binary 字符集的值
+	data, err := json.Marshal(sl)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
 }
 
 func jsonBytes(value interface{}) ([]byte, bool) {
@@ -63,7 +73,12 @@ func (m *UintStringMap) Scan(value interface{}) error {
 }
 
 func (m UintStringMap) Value() (driver.Value, error) {
-	return json.Marshal(m)
+	// 返回 string 而非 []byte：MySQL 8.x 的 JSON 列拒绝 binary 字符集的值
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return string(data), nil
 }
 
 // SyncTask 同步任务
