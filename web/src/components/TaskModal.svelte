@@ -385,6 +385,7 @@
                         <div class="field-map-add custom-where">
                           <input type="text" bind:value={table.custom_where} placeholder="例如 CreatedAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)" />
                         </div>
+                        <small class="truncate-hint">同时约束全量、补数和 CDC：过滤范围外的行不会同步，更新移出范围的行会从目标端删除</small>
                       </div>
                     </div>
                   {/if}
