@@ -136,6 +136,15 @@ func (s *SyncService) ResetTask(taskID uint) error {
 	if task.RepairStatus == "repairing" {
 		return fmt.Errorf("数据修复写入中，不能重置任务")
 	}
+	repairTaskStateMu.Lock()
+	defer repairTaskStateMu.Unlock()
+	var current models.SyncTask
+	if err := s.systemDB.Select("id", "repair_status").First(&current, taskID).Error; err != nil {
+		return err
+	}
+	if current.RepairStatus == "comparing" || current.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复任务执行中，不能重置任务")
+	}
 	var tables []models.SyncTaskTable
 	if err := s.systemDB.Select("id").Where("task_id = ?", task.ID).Find(&tables).Error; err != nil {
 		return err

@@ -112,7 +112,6 @@ func (s *RepairService) StartCompare(taskID uint, req RepairCompareRequest) (*mo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	repairCancels.Store(job.ID, cancel)
-	_ = NewSyncService().UpdateTask(taskID, map[string]interface{}{"repair_status": "comparing"})
 	go s.runCompare(ctx, job.ID)
 	return job, nil
 }
@@ -151,7 +150,6 @@ func (s *RepairService) StartRepair(taskID, compareJobID uint, includeMismatches
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	repairCancels.Store(job.ID, cancel)
-	_ = NewSyncService().UpdateTask(taskID, map[string]interface{}{"repair_status": "repairing"})
 	go s.runRepair(ctx, job.ID)
 	return job, nil
 }
@@ -169,8 +167,14 @@ func (s *RepairService) CancelJob(jobID uint) error {
 		cancel.(context.CancelFunc)()
 		return nil
 	}
-	_ = s.systemDB.Model(&job).Where("status IN ?", []string{"running", "canceling"}).Updates(map[string]interface{}{"status": "canceled", "message": "已取消", "finished_at": time.Now()}).Error
-	_ = NewSyncService().UpdateTask(job.TaskID, map[string]interface{}{"repair_status": "idle"})
+	repairTaskStateMu.Lock()
+	_ = s.systemDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&job).Where("status IN ?", []string{"running", "canceling"}).Updates(map[string]interface{}{"status": "canceled", "message": "已取消", "finished_at": time.Now()}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.SyncTask{}).Where("id = ?", job.TaskID).Update("repair_status", "idle").Error
+	}).Error
+	repairTaskStateMu.Unlock()
 	return nil
 }
 
@@ -224,13 +228,16 @@ func (s *RepairService) createJobExclusive(taskID uint, job *models.SyncRepairJo
 			return fmt.Errorf("新增同步对象仍在初始化，完成前不能补数")
 		}
 	}
-	if err := s.systemDB.Create(job).Error; err != nil {
-		return err
-	}
+	repairStatus := "comparing"
 	if job.JobType == "repair" {
-		_ = NewSyncService().UpdateTask(taskID, map[string]interface{}{"repair_status": "repairing"})
+		repairStatus = "repairing"
 	}
-	return nil
+	return s.systemDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(job).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.SyncTask{}).Where("id = ?", taskID).Update("repair_status", repairStatus).Error
+	})
 }
 
 func (s *RepairService) runCompare(ctx context.Context, jobID uint) {
@@ -298,11 +305,19 @@ func (s *RepairService) compareTable(ctx context.Context, job *models.SyncRepair
 	// 优先使用表级自定义时间字段，其次使用全局 cutoff_column
 	cutoffColumn := ""
 	if job.CutoffTime != nil || job.CutoffFrom != nil {
-		if tableCol, ok := job.TableCutoffs[mapping.ID]; ok && tableCol != "" && containsString(sourceAllColumns, tableCol) {
-			cutoffColumn = tableCol
-		} else if job.CutoffColumn != "" && containsString(sourceAllColumns, job.CutoffColumn) {
-			cutoffColumn = job.CutoffColumn
+		configured := ""
+		if tableCol, ok := job.TableCutoffs[mapping.ID]; ok {
+			configured = strings.TrimSpace(tableCol)
+		} else {
+			configured = strings.TrimSpace(job.CutoffColumn)
 		}
+		if configured == "" {
+			return fmt.Errorf("表 %s 按时间段对比需要指定时间字段", mapping.SourceTable)
+		}
+		if !containsString(sourceAllColumns, configured) {
+			return fmt.Errorf("源表 %s 不存在时间字段 %s，请重新选择", mapping.SourceTable, configured)
+		}
+		cutoffColumn = configured
 	}
 	customWhere := strings.TrimSpace(mapping.CustomWhere)
 	scanTargetExtras := customWhere == ""
@@ -311,6 +326,9 @@ func (s *RepairService) compareTable(ctx context.Context, job *models.SyncRepair
 		targetCutoffColumn, err = repairTargetCutoffColumn(mapping, cutoffColumn, targetDB)
 		if err != nil {
 			return err
+		}
+		if targetCutoffColumn != "" && !containsString(targetPairColumns(pairs), targetCutoffColumn) {
+			return fmt.Errorf("时间字段 %s 未参与表 %s 的同步，不能用于目标端时间段对比", targetCutoffColumn, mapping.SourceTable)
 		}
 	}
 	sourceTotal, err := countRepairRowsRange(sourceDB, mapping.SourceTable, cutoffColumn, job.CutoffFrom, job.CutoffTime, customWhere)
@@ -636,8 +654,14 @@ func (s *RepairService) finishJob(ctx context.Context, job *models.SyncRepairJob
 		updates["message"] = successMessage
 		updates["progress_percent"] = 100
 	}
-	_ = s.systemDB.Model(job).Where("id = ? AND status IN ?", job.ID, []string{"running", "canceling"}).Updates(updates).Error
-	_ = NewSyncService().UpdateTask(job.TaskID, map[string]interface{}{"repair_status": "idle"})
+	repairTaskStateMu.Lock()
+	_ = s.systemDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(job).Where("id = ? AND status IN ?", job.ID, []string{"running", "canceling"}).Updates(updates).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.SyncTask{}).Where("id = ?", job.TaskID).Update("repair_status", "idle").Error
+	}).Error
+	repairTaskStateMu.Unlock()
 }
 
 func (s *RepairService) enrichDiffs(diffs []models.SyncRepairDiff) ([]RepairDiffView, error) {
@@ -858,10 +882,6 @@ func readSourceRowsByPKs(db *gorm.DB, table, pk string, columns []string, pkValu
 
 func readRowsByPKs(db *gorm.DB, table, pk string, columns []string, pkValues []string) (map[string]map[string]interface{}, error) {
 	return readRowsByPKsWithFilter(db, table, pk, columns, pkValues, "", nil, nil, "")
-}
-
-func readRowsByPKsWithCutoffRange(db *gorm.DB, table, pk string, columns []string, pkValues []string, cutoffColumn string, fromTime, toTime *time.Time) (map[string]map[string]interface{}, error) {
-	return readRowsByPKsWithFilter(db, table, pk, columns, pkValues, cutoffColumn, fromTime, toTime, "")
 }
 
 func readRowsByPKsWithFilter(db *gorm.DB, table, pk string, columns []string, pkValues []string, cutoffColumn string, fromTime, toTime *time.Time, customWhere string) (map[string]map[string]interface{}, error) {

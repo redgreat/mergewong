@@ -80,6 +80,15 @@ func (s *SyncService) ReplaceTaskTables(taskID uint, tables []models.SyncTaskTab
 	if err := validateTaskTables(tables); err != nil {
 		return err
 	}
+	repairTaskStateMu.Lock()
+	defer repairTaskStateMu.Unlock()
+	var current models.SyncTask
+	if err := s.systemDB.Select("id", "repair_status").First(&current, taskID).Error; err != nil {
+		return err
+	}
+	if current.RepairStatus == "comparing" || current.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复任务执行中，不能修改同步对象")
+	}
 	return s.systemDB.Transaction(func(tx *gorm.DB) error {
 		// 重建表记录前抢救未变更表的冻结元数据（字段白名单、主键信息）。
 		// 否则改个 cron 表达式之类的无关配置也会丢失白名单，
@@ -369,6 +378,15 @@ func (s *SyncService) UpdateTask(id uint, updates map[string]interface{}) error 
 
 // DeleteTask 删除同步任务
 func (s *SyncService) DeleteTask(id uint) error {
+	repairTaskStateMu.Lock()
+	defer repairTaskStateMu.Unlock()
+	var current models.SyncTask
+	if err := s.systemDB.Select("id", "repair_status").First(&current, id).Error; err != nil {
+		return err
+	}
+	if current.RepairStatus == "comparing" || current.RepairStatus == "repairing" {
+		return fmt.Errorf("数据修复任务执行中，不能删除任务")
+	}
 	return s.systemDB.Delete(&models.SyncTask{}, id).Error
 }
 
