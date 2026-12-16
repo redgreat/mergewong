@@ -12,6 +12,54 @@
   export let onEdit = () => {};
   export let onDelete = () => {};
   export let onRefresh = () => {};
+  export let onNotify = () => {};
+
+  function mcpEndpoint() {
+    const host = window.location.hostname;
+    const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    if (local) return `${window.location.origin}/mcp`;
+    return `https://${host}/mcp`;
+  }
+
+  async function copyMcp(user) {
+    if (!user.mcp_key) {
+      onNotify("这个用户还没有 MCP 密钥，请刷新后再试", "error");
+      return;
+    }
+    const config = {
+      mcpServers: {
+        mergewong: {
+          url: mcpEndpoint(),
+          headers: { "X-Access-Key": user.mcp_key }
+        }
+      }
+    };
+    const text = [
+      "请将以下 MCP 配置添加到客户端。Cursor 路径：Settings → MCP。",
+      "地址使用网站域名，端口 443，路径 /mcp。X-Access-Key 是该用户的访问密钥。",
+      "",
+      JSON.stringify(config, null, 2)
+    ].join("\n");
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.left = "-9999px";
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand("copy");
+        area.remove();
+        if (!ok) throw new Error("copy failed");
+      }
+      onNotify(user.status === 1 ? `已复制 ${user.username} 的 MCP 配置` : `已复制 ${user.username} 的 MCP 配置。该用户当前已禁用，启用后才能连接`, "info");
+    } catch (_) {
+      onNotify("复制失败，请检查浏览器剪贴板权限", "error");
+    }
+  }
 </script>
 
 <section class="workspace-panel">
@@ -35,6 +83,7 @@
           <td>{new Date(user.created_at).toLocaleString()}</td>
           <td class="row-actions">
             <button class="ghost" on:click={() => onEdit(user)}>编辑</button>
+            <button class="ghost" title="复制该用户的 MCP 接入配置" on:click={() => copyMcp(user)}>复制MCP</button>
             <button class="danger" disabled={user.id === currentUserId} on:click={() => onDelete(user)}>删除</button>
           </td>
         </tr>

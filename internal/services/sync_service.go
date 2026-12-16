@@ -372,15 +372,28 @@ func (s *SyncService) DeleteTask(id uint) error {
 	return s.systemDB.Delete(&models.SyncTask{}, id).Error
 }
 
-// ListTasks 列出所有同步任务
-func (s *SyncService) ListTasks(page, pageSize int) ([]models.SyncTask, int64, error) {
+// ListTasks 列出同步任务。keyword 按任务名模糊匹配，空字符串表示不过滤。
+func (s *SyncService) ListTasks(page, pageSize int, keyword string) ([]models.SyncTask, int64, error) {
 	var tasks []models.SyncTask
 	var total int64
 
-	s.systemDB.Model(&models.SyncTask{}).Count(&total)
+	countQuery := s.systemDB.Model(&models.SyncTask{})
+	listQuery := s.systemDB.Model(&models.SyncTask{})
+	keyword = strings.TrimSpace(keyword)
+	if keyword != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(keyword)
+		op := "LIKE"
+		if s.systemDB.Dialector.Name() == "postgres" {
+			op = "ILIKE"
+		}
+		clause := "name " + op + " ? ESCAPE '\\'"
+		countQuery = countQuery.Where(clause, "%"+escaped+"%")
+		listQuery = listQuery.Where(clause, "%"+escaped+"%")
+	}
+	countQuery.Count(&total)
 
 	offset := (page - 1) * pageSize
-	if err := s.systemDB.Order("id DESC").Preload("AlertChannel").Preload("CDCCheckpoint").Preload("TaskTables", func(db *gorm.DB) *gorm.DB { return db.Order("position ASC") }).Offset(offset).Limit(pageSize).Find(&tasks).Error; err != nil {
+	if err := listQuery.Order("id DESC").Preload("AlertChannel").Preload("CDCCheckpoint").Preload("TaskTables", func(db *gorm.DB) *gorm.DB { return db.Order("position ASC") }).Offset(offset).Limit(pageSize).Find(&tasks).Error; err != nil {
 		return nil, 0, err
 	}
 

@@ -2,10 +2,17 @@ package middleware
 
 import (
 	"log"
+	"regexp"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+var secretQuery = regexp.MustCompile(`(?i)(^|[?&])(key|access_key)=([^&]*)`)
+
+func redactURI(uri string) string {
+	return secretQuery.ReplaceAllString(uri, `${1}${2}=***`)
+}
 
 // Logger 日志中间件
 func Logger() gin.HandlerFunc {
@@ -26,7 +33,7 @@ func Logger() gin.HandlerFunc {
 		reqMethod := c.Request.Method
 
 		// 请求路由
-		reqUri := c.Request.RequestURI
+		reqUri := redactURI(c.Request.RequestURI)
 
 		// 状态码
 		statusCode := c.Writer.Status()

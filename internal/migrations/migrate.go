@@ -56,6 +56,9 @@ func (m *Migrator) Run(db *gorm.DB) error {
 	if err := m.initializeData(db); err != nil {
 		return fmt.Errorf("基础数据初始化失败: %w", err)
 	}
+	if err := m.ensureUserMCPKeys(db); err != nil {
+		return fmt.Errorf("MCP 密钥初始化失败: %w", err)
+	}
 
 	log.Println("========================================")
 	log.Println("数据库初始化和迁移完成")
@@ -194,6 +197,38 @@ func (m *Migrator) initializeData(db *gorm.DB) error {
 	return nil
 }
 
+func (m *Migrator) ensureUserMCPKeys(db *gorm.DB) error {
+	var users []models.User
+	if err := db.Unscoped().Where("mcp_key = ? OR mcp_key IS NULL", "").Find(&users).Error; err != nil {
+		return err
+	}
+	for _, user := range users {
+		key, err := utils.NewMCPKey()
+		if err != nil {
+			return err
+		}
+		if err := db.Unscoped().Model(&models.User{}).Where("id = ?", user.ID).Update("mcp_key", key).Error; err != nil {
+			return err
+		}
+	}
+	if len(users) > 0 {
+		log.Printf("  - 已为 %d 个用户生成 MCP 密钥", len(users))
+	}
+	switch db.Dialector.Name() {
+	case "mysql":
+		var count int64
+		if err := db.Raw("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'users' AND index_name = 'idx_users_mcp_key'").Scan(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return db.Exec("CREATE UNIQUE INDEX idx_users_mcp_key ON users (mcp_key)").Error
+		}
+		return nil
+	default:
+		return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_mcp_key ON users (mcp_key)").Error
+	}
+}
+
 // initAdminUser 初始化管理员账户
 func (m *Migrator) initAdminUser(db *gorm.DB) error {
 	// 检查是否已有管理员账户
@@ -216,6 +251,10 @@ func (m *Migrator) initAdminUser(db *gorm.DB) error {
 	if err != nil {
 		return fmt.Errorf("密码加密失败: %w", err)
 	}
+	mcpKey, err := utils.NewMCPKey()
+	if err != nil {
+		return fmt.Errorf("生成 MCP 密钥失败: %w", err)
+	}
 
 	admin := models.User{
 		Username: "admin",
@@ -223,6 +262,7 @@ func (m *Migrator) initAdminUser(db *gorm.DB) error {
 		Email:    "admin@apiwong.com",
 		Role:     "admin",
 		Status:   1,
+		MCPKey:   mcpKey,
 	}
 
 	if err := db.Create(&admin).Error; err != nil {

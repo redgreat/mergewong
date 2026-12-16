@@ -32,6 +32,14 @@ func (s *ConnectionService) ListConnections(page, pageSize int) ([]models.Databa
 	return connections, total, nil
 }
 
+func (s *ConnectionService) GetConnectionByName(name string) (*models.DatabaseConnection, error) {
+	var connection models.DatabaseConnection
+	if err := s.systemDB.Where("name = ?", name).First(&connection).Error; err != nil {
+		return nil, err
+	}
+	return &connection, nil
+}
+
 func (s *ConnectionService) GetConnection(id uint) (*models.DatabaseConnection, error) {
 	var connection models.DatabaseConnection
 	if err := s.systemDB.First(&connection, id).Error; err != nil {

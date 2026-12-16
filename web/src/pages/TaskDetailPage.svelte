@@ -11,8 +11,9 @@
   const runtimeText = (state) => ({ pending:"待预检查", initializing:"全量初始化", catching_up:"增量追数", cdc_running:"增量同步中", paused:"暂停", stopped:"停止", completed:"完成", failed:"失败" }[state] || state);
   const jobText = (status) => ({ running:"执行中", canceling:"取消中", canceled:"已取消", success:"完成", failed:"失败" }[status] || status || "-");
   const jobTypeText = (type, job) => {
+    if (type === "repair" && (job?.cutoff_time || job?.cutoff_from)) return "时间段补数";
     if (type === "repair") return "补数";
-    if (type === "compare" && (job?.cutoff_time || job?.cutoff_from)) return "按时间段补数";
+    if (type === "compare" && (job?.cutoff_time || job?.cutoff_from)) return "时间段对比";
     if (type === "compare") return "全量对比";
     return type;
   };
@@ -114,6 +115,7 @@
   $: { const tables = task.task_tables || []; for (const t of tables) taskTableMap[t.id] = { source: t.source_table, target: t.target_table }; }
   // 按时间段补数弹窗配置
   let compareTables = [];
+  let includeMismatches = false;
   let compareTablePage = 1;
   let compareTablePageSize = 10;
   let compareAllColumns = {};
@@ -288,11 +290,11 @@
     } catch (err) { repairError = err.message; }
     finally { repairBusy = false; }
   }
-  async function startRepair(job) {
+  async function startRepair(job, withMismatches = false) {
     if (!job || repairBusy) return;
     repairBusy = true;
     try {
-      await request(`/api/sync/tasks/${task.id}/repair/jobs/${job.id}/apply`, { method: "POST", token });
+      await request(`/api/sync/tasks/${task.id}/repair/jobs/${job.id}/apply`, { method: "POST", token, body: { include_mismatches: !!withMismatches } });
       await loadRepairJobs();
       onRefresh();
     } catch (err) { repairError = err.message; }
@@ -354,6 +356,7 @@
       compareTablePage = 1;
       compareTimeFrom = yesterdayLocalString();
       compareTimeTo = nowLocalString();
+      includeMismatches = false;
       timeCompareError = "";
       showTimeCompareModal = true;
       repairBusy = false;
@@ -432,9 +435,7 @@
       }
       const from = new Date(compareTimeFrom);
       const to = new Date(compareTimeTo);
-      // 设置结束时间为当天 23:59:59
-      to.setHours(23, 59, 59, 999);
-      const body = { table_cutoffs: tableCutoffs, cutoff_time: to.toISOString(), cutoff_from: from.toISOString() };
+      const body = { table_cutoffs: tableCutoffs, cutoff_time: to.toISOString(), cutoff_from: from.toISOString(), auto_apply: true, include_mismatches: includeMismatches };
       await request(`/api/sync/tasks/${task.id}/repair/compare`, { method: "POST", token, body });
       await loadRepairJobs();
       onRefresh();
@@ -444,6 +445,10 @@
 	onMount(() => {
     loadRepairJobs();
     loadMetrics();
+    const timer = setInterval(() => {
+      if (runningJob) loadRepairJobs();
+    }, 3000);
+    return () => clearInterval(timer);
   });
 
   function handleOutsideClick(event) {
@@ -558,7 +563,7 @@
   {#if task.sync_type !== "full"}
   <section class="workspace-panel detail-section">
     <div class="card-header">
-      <div><h2>数据修复</h2><p>按当前字段映射和忽略字段执行源端到目标端的一致性对比与补数。</p></div>
+      <div><h2>数据修复</h2><p>按时间段补数会找出目标缺少的行并写入。全量对比只查询差异，确认后再补。</p></div>
       {#if canManage}
         <div class="header-actions">
           <button class="ghost icon-text" disabled={repairBusy || !!runningJob} on:click={confirmFullCompare}><ShieldAlert size={15}/>全量对比</button>
@@ -571,7 +576,7 @@
     <table class="data-table repair-table">
       <thead><tr><th>类型</th><th>状态</th><th>进度</th><th>差异</th><th>已补数</th><th>说明</th><th>开始时间</th>{#if canManage}<th>操作</th>{/if}</tr></thead>
       <tbody>
-        {#if repairJobs.length === 0}<tr class="empty-row repair-empty-row"><td colspan={canManage ? 8 : 7}><div class="empty-state repair-empty"><span class="empty-icon"><ShieldAlert size={24} /></span><strong>暂无数据修复任务</strong><p>发起全量对比后，可以根据差异一键补数。</p></div></td></tr>{/if}
+        {#if repairJobs.length === 0}<tr class="empty-row repair-empty-row"><td colspan={canManage ? 8 : 7}><div class="empty-state repair-empty"><span class="empty-icon"><ShieldAlert size={24} /></span><strong>暂无数据修复任务</strong><p>按时间段补数会直接写入目标缺少的行。全量对比只查出差异。</p></div></td></tr>{/if}
         {#each repairJobs as job}
           <tr>
             <td>{jobTypeText(job.job_type, job)}</td>
@@ -579,9 +584,27 @@
             <td>{(job.progress_percent || 0).toFixed(1)}%</td>
             <td>{#if Number(job.diff_rows || 0) > 0}<button class="link-button" on:click={() => openDiffs(job)}>{job.diff_rows}</button>{:else}0{/if}</td>
             <td>{job.repaired_rows || 0}</td>
-            <td>{job.error_detail || job.message || "-"}{#if job.cutoff_column || job.cutoff_time}<span class="cell-sub">{#if job.cutoff_column}{job.cutoff_column}{/if}{#if job.cutoff_time} ≤ {new Date(job.cutoff_time).toLocaleString()}{/if}</span>{/if}</td>
+            <td>{job.error_detail || job.message || "-"}{#if job.cutoff_from || job.cutoff_time}<span class="cell-sub">{job.cutoff_from ? new Date(job.cutoff_from).toLocaleString() : "不限"} 至 {job.cutoff_time ? new Date(job.cutoff_time).toLocaleString() : "不限"}</span>{/if}</td>
             <td>{job.started_at ? new Date(job.started_at).toLocaleString() : "-"}</td>
-            {#if canManage}<td class="actions-cell">{#if (job.cutoff_from || job.cutoff_time) || canRepairJob(job) || job.status === "running" || job.status === "canceling"}<div class="actions-dropdown" class:open={repairActionsOpenId === job.id}><button class="ghost icon-text" on:click|stopPropagation={() => repairActionsOpenId = repairActionsOpenId === job.id ? null : job.id}>…</button>{#if repairActionsOpenId === job.id}<div class="dropdown-menu">{#if job.cutoff_from || job.cutoff_time}<button on:click={() => { showJobDetail = job; repairActionsOpenId = null; }}>详情</button>{/if}{#if canRepairJob(job)}<button disabled={repairBusy || !!runningJob} on:click={() => { repairActionsOpenId = null; startRepair(job); }}>补这次</button>{/if}{#if job.status === "running" || job.status === "canceling"}<button disabled={repairBusy} on:click={() => { repairActionsOpenId = null; confirmCancel(job); }}>取消</button>{/if}</div>{/if}</div>{:else}-{/if}</td>{/if}
+            {#if canManage}
+              <td class="actions-cell repair-actions">
+                {#if canRepairJob(job)}
+                  <button class="ghost" disabled={repairBusy || !!runningJob} on:click={() => startRepair(job, false)}>补缺少的行</button>
+                {/if}
+                {#if (job.cutoff_from || job.cutoff_time) || canRepairJob(job) || job.status === "running" || job.status === "canceling"}
+                  <div class="actions-dropdown" class:open={repairActionsOpenId === job.id}>
+                    <button class="ghost icon-text" on:click|stopPropagation={() => repairActionsOpenId = repairActionsOpenId === job.id ? null : job.id}>…</button>
+                    {#if repairActionsOpenId === job.id}
+                      <div class="dropdown-menu">
+                        {#if job.cutoff_from || job.cutoff_time}<button on:click={() => { showJobDetail = job; repairActionsOpenId = null; }}>详情</button>{/if}
+                        {#if canRepairJob(job)}<button disabled={repairBusy || !!runningJob} on:click={() => { repairActionsOpenId = null; startRepair(job, true); }}>同时覆盖不一致</button>{/if}
+                        {#if job.status === "running" || job.status === "canceling"}<button disabled={repairBusy} on:click={() => { repairActionsOpenId = null; confirmCancel(job); }}>取消</button>{/if}
+                      </div>
+                    {/if}
+                  </div>
+                {:else if !canRepairJob(job)}-{/if}
+              </td>
+            {/if}
           </tr>
         {/each}
       </tbody>
@@ -629,12 +652,13 @@
     <div class="modal time-compare-modal">
       <div class="modal-header">
         <div><h3>按时间段补数</h3>
-        <p>选择时间范围，勾选参与对比的表并为每表选择时间字段</p></div>
+        <p>按所选时间写入目标缺少的行。结束时间按你填写的时刻，不再自动改到当天结束。实时同步若在运行会先暂停，补完后不会自动重新开始。</p></div>
         <button class="ghost icon" on:click={() => { showTimeCompareModal = false; }}><X size={17} /></button>
       </div>
       <div class="time-range-inputs">
         <label><span>开始时间</span><input type="datetime-local" step="1" bind:value={compareTimeFrom} /></label>
         <label><span>结束时间</span><input type="datetime-local" step="1" bind:value={compareTimeTo} /></label>
+        <label class="repair-mismatch-option"><input type="checkbox" bind:checked={includeMismatches} /><span>同时覆盖字段不一致的行</span></label>
       </div>
       {#if timeCompareError}<div class="inline-error" style="margin:0 1.25rem 0.5rem">{timeCompareError}</div>{/if}
       <table class="data-table">
@@ -672,7 +696,7 @@
       </div>
       <div class="modal-actions">
         <button class="ghost" on:click={() => { showTimeCompareModal = false; }}>取消</button>
-        <button class="primary" disabled={!compareTables.some(t => t.included && t.cutoffColumn)} on:click={startTimeCompare}>确认发起</button>
+        <button class="primary" disabled={!compareTables.some(t => t.included && t.cutoffColumn)} on:click={startTimeCompare}>开始补数</button>
       </div>
     </div>
   </div>

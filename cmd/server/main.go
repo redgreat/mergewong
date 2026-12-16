@@ -19,6 +19,7 @@ import (
 	"github.com/redgreat/mergewong/internal/config"
 	"github.com/redgreat/mergewong/internal/database"
 	"github.com/redgreat/mergewong/internal/handlers"
+	"github.com/redgreat/mergewong/internal/mcp"
 	"github.com/redgreat/mergewong/internal/middleware"
 	"github.com/redgreat/mergewong/internal/migrations"
 	"github.com/redgreat/mergewong/internal/scheduler"
@@ -153,6 +154,8 @@ func main() {
 
 	router := gin.New()
 	router.Use(middleware.Logger(), middleware.CORS(), gin.Recovery())
+
+	router.Any("/mcp", mcp.NewServer().Handle)
 
 	router.GET("/health", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")

@@ -124,7 +124,7 @@ func (h *SyncHandler) ListTasks(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "10"))
 
-	tasks, total, err := h.syncService.ListTasks(page, pageSize)
+	tasks, total, err := h.syncService.ListTasks(page, pageSize, "")
 	if err != nil {
 		utils.InternalServerError(c, "获取任务列表失败: "+err.Error())
 		return
@@ -464,10 +464,12 @@ func (h *SyncHandler) ListLogs(c *gin.Context) {
 }
 
 type RepairCompareRequest struct {
-	CutoffTime   string          `json:"cutoff_time"`
-	CutoffFrom   string          `json:"cutoff_from,omitempty"`
-	CutoffColumn string          `json:"cutoff_column"`
-	TableCutoffs map[uint]string `json:"table_cutoffs,omitempty"`
+	CutoffTime        string          `json:"cutoff_time"`
+	CutoffFrom        string          `json:"cutoff_from,omitempty"`
+	CutoffColumn      string          `json:"cutoff_column"`
+	TableCutoffs      map[uint]string `json:"table_cutoffs,omitempty"`
+	AutoApply         bool            `json:"auto_apply"`
+	IncludeMismatches bool            `json:"include_mismatches"`
 }
 
 func (h *SyncHandler) ListRepairJobs(c *gin.Context) {
@@ -488,8 +490,10 @@ func (h *SyncHandler) StartRepairCompare(c *gin.Context) {
 		return
 	}
 	compareReq := services.RepairCompareRequest{
-		CutoffColumn: strings.TrimSpace(req.CutoffColumn),
-		TableCutoffs: req.TableCutoffs,
+		CutoffColumn:      strings.TrimSpace(req.CutoffColumn),
+		TableCutoffs:      req.TableCutoffs,
+		AutoApply:         req.AutoApply,
+		IncludeMismatches: req.IncludeMismatches,
 	}
 	if strings.TrimSpace(req.CutoffTime) != "" {
 		cutoff, err := parseRepairTime(req.CutoffTime)
@@ -512,13 +516,26 @@ func (h *SyncHandler) StartRepairCompare(c *gin.Context) {
 		utils.BadRequest(c, err.Error())
 		return
 	}
-	utils.SuccessWithMessage(c, "全量对比已开始", job)
+	message := "全量对比已开始"
+	if req.AutoApply {
+		message = "按时间段补数已开始"
+	}
+	utils.SuccessWithMessage(c, message, job)
 }
 
 func (h *SyncHandler) StartRepairApply(c *gin.Context) {
 	id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
 	jobID, _ := strconv.ParseUint(c.Param("job_id"), 10, 32)
-	job, err := services.NewRepairService().StartRepair(uint(id), uint(jobID))
+	var req struct {
+		IncludeMismatches bool `json:"include_mismatches"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			utils.BadRequest(c, "请求参数错误: "+err.Error())
+			return
+		}
+	}
+	job, err := services.NewRepairService().StartRepair(uint(id), uint(jobID), req.IncludeMismatches)
 	if err != nil {
 		utils.BadRequest(c, err.Error())
 		return
@@ -548,13 +565,7 @@ func (h *SyncHandler) ListRepairDiffs(c *gin.Context) {
 }
 
 func parseRepairTime(value string) (time.Time, error) {
-	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
-		return parsed, nil
-	}
-	if parsed, err := time.ParseInLocation("2006-01-02 15:04", value, time.Local); err == nil {
-		return parsed, nil
-	}
-	return time.ParseInLocation("2006-01-02 15:04:05", value, time.Local)
+	return services.ParseRepairTime(value)
 }
 
 func parseMetricTime(value string) (time.Time, error) {

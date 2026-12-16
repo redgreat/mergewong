@@ -528,6 +528,7 @@ button.modal-backdrop:active:not(:disabled) { position: absolute; inset: 0; padd
 .time-compare-modal .modal-header p { margin: 0; }
 .time-compare-modal .modal-actions { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-soft); }
 .time-range-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 14px; }
+.time-range-inputs .repair-mismatch-option { grid-column: 1 / -1; flex-direction: row; align-items: center; font-weight: 450; }
 .time-range-inputs label { display: flex; flex-direction: column; gap: 6px; color: var(--text-secondary); font-size: 13px; font-weight: 550; }
 .time-range-inputs label span { white-space: nowrap; }
 .time-range-inputs input { min-height: 38px; }
@@ -550,6 +551,8 @@ button.modal-backdrop:active:not(:disabled) { position: absolute; inset: 0; padd
 
 /* ------ actions dropdown -------------------------------------------------- */
 .actions-cell { position: relative; }
+.repair-actions { display: flex; align-items: center; gap: 6px; }
+.repair-mismatch-option { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .actions-dropdown { display: inline-block; position: relative; }
 .actions-dropdown > .ghost.icon-text { padding: 6px 10px; font-size: 16px; letter-spacing: 2px; }
 .dropdown-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 12; min-width: 100px; padding: 4px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow); }

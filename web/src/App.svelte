@@ -802,6 +802,7 @@
         onEdit={openUserModal}
         onDelete={deleteUser}
         onRefresh={loadUsers}
+        onNotify={setMessage}
       />
     {/if}
 
